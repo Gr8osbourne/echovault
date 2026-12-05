@@ -1113,6 +1113,7 @@
         speechSessionFinals: '', // finals committed by earlier recognition sessions (after auto-restart)
         speechEndPromise: null,
         speechOnlyCapture: false,
+        activePlayingId: null,
         notesTab: 'timeline', // 'timeline' | 'agenda'
         whisperModel: 'onnx-community/whisper-base',
         whisperBusy: false,
@@ -1706,6 +1707,7 @@
        * ========================================================================== */
       function stopActiveAudioPlayback() {
         if (state.activeAudioEl) {
+          state.activeAudioEl.onended = null;
           state.activeAudioEl.pause();
           state.activeAudioEl = null;
         }
@@ -1713,6 +1715,34 @@
           URL.revokeObjectURL(state.activeAudioUrl);
           state.activeAudioUrl = null;
         }
+        state.activePlayingId = null;
+        syncPlayButtons();
+      }
+
+      // Every rendered play button carries data-play-id; flip labels to match what's playing.
+      function syncPlayButtons() {
+        document.querySelectorAll('[data-play-id]').forEach((btn) => {
+          btn.textContent = btn.dataset.playId === state.activePlayingId ? '■ Stop' : '▶ Play Audio';
+        });
+      }
+
+      function togglePlayMemoryAudio(memory) {
+        if (state.activePlayingId === memory.id) {
+          stopActiveAudioPlayback();
+          return false;
+        }
+        stopActiveAudioPlayback();
+        state.activeAudioUrl = URL.createObjectURL(memory.audioBlob);
+        const audio = new Audio(state.activeAudioUrl);
+        state.activeAudioEl = audio;
+        state.activePlayingId = memory.id;
+        audio.onended = () => stopActiveAudioPlayback();
+        audio.play().catch(() => {
+          stopActiveAudioPlayback();
+          showNotice('Unable to play audio clip.');
+        });
+        syncPlayButtons();
+        return true;
       }
 
       async function boostMemoryWarmth(id) {
@@ -1783,13 +1813,10 @@
 
         if (memory.audioBlob) {
           const playBtn = makeActionBtn('▶ Play Audio', 'bg-ev-bg hover:bg-ev-surfaceHover text-ev-text border-ev-border', async () => {
-            stopActiveAudioPlayback();
-            state.activeAudioUrl = URL.createObjectURL(memory.audioBlob);
-            const audio = new Audio(state.activeAudioUrl);
-            state.activeAudioEl = audio;
-            audio.play().catch(() => showNotice('Unable to play audio clip.'));
-            await boostMemoryWarmth(memory.id);
+            if (togglePlayMemoryAudio(memory)) await boostMemoryWarmth(memory.id);
           });
+          playBtn.dataset.playId = memory.id;
+          playBtn.textContent = state.activePlayingId === memory.id ? '■ Stop' : '▶ Play Audio';
           actions.appendChild(playBtn);
         }
 
@@ -2819,9 +2846,15 @@
       // Memory Web Graph Modal & Canvas Interactions
       el.openGraphBtn.addEventListener('click', () => graphEngine.open(state.memories));
       el.openNotesBtn.addEventListener('click', () => openNotesDrawer());
-      el.closeNotesBtn.addEventListener('click', () => el.notesDrawer.classList.add('hidden'));
+      el.closeNotesBtn.addEventListener('click', () => {
+        stopActiveAudioPlayback();
+        el.notesDrawer.classList.add('hidden');
+      });
       el.notesDrawer.addEventListener('click', (e) => {
-        if (e.target === el.notesDrawer) el.notesDrawer.classList.add('hidden');
+        if (e.target === el.notesDrawer) {
+          stopActiveAudioPlayback();
+          el.notesDrawer.classList.add('hidden');
+        }
       });
       el.notesTabTimeline.addEventListener('click', () => { state.notesTab = 'timeline'; el.notesList.scrollTop = 0; renderNotes(); });
       el.notesTabAgenda.addEventListener('click', () => { state.notesTab = 'agenda'; el.notesList.scrollTop = 0; renderNotes(); });
