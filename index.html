@@ -1,0 +1,2284 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0B0D10" />
+  <title>EchoVault v2.1 — Personal Memory & Action Router</title>
+
+  <!-- Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            ev: {
+              bg: '#0B0D10',
+              surface: '#151921',
+              surfaceHover: '#1B202B',
+              border: '#232936',
+              text: '#F4F6F8',
+              muted: '#8B95A5',
+              coral: '#FF5A36',
+              cyan: '#38BDF8',
+              amber: '#FBBF24',
+              purple: '#A78BFA',
+              emerald: '#34D399',
+            },
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+
+    html, body {
+      background-color: #0B0D10;
+      color: #F4F6F8;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      overscroll-behavior: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0B0D10;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #232936;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #333C4F;
+    }
+
+    /* Ambient orb styling */
+    .orb-idle {
+      background: radial-gradient(circle at 35% 30%, #262E3D 0%, #151921 62%, #0F1218 100%);
+      box-shadow:
+        0 0 0 1px rgba(255, 255, 255, 0.06),
+        0 20px 50px rgba(0, 0, 0, 0.75),
+        inset 0 1px 1px rgba(255, 255, 255, 0.08);
+    }
+
+    .orb-recording {
+      background: radial-gradient(circle at 35% 30%, #FF785A 0%, #FF5A36 52%, #B83216 100%);
+      box-shadow:
+        0 0 0 1px rgba(255, 90, 54, 0.6),
+        0 0 48px rgba(255, 90, 54, 0.45),
+        inset 0 2px 6px rgba(255, 255, 255, 0.25);
+    }
+
+    .orb-recalling {
+      background: radial-gradient(circle at 35% 30%, #67D1FC 0%, #38BDF8 55%, #0284C7 100%);
+      box-shadow:
+        0 0 0 1px rgba(56, 189, 248, 0.55),
+        0 0 40px rgba(56, 189, 248, 0.35);
+    }
+
+    @keyframes breathe {
+      0%, 100% { transform: scale(1); opacity: 0.45; }
+      50% { transform: scale(1.08); opacity: 0.75; }
+    }
+
+    .animate-breathe {
+      animation: breathe 3.4s ease-in-out infinite;
+    }
+
+    .glass-surface {
+      background: rgba(21, 25, 33, 0.88);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
+
+    .drawer-enter {
+      animation: slideUp 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    @keyframes slideUp {
+      from { transform: translateY(20px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+  </style>
+</head>
+
+<body class="min-h-screen h-[100dvh] flex flex-col overflow-hidden select-none bg-ev-bg text-ev-text">
+
+  <!-- ==================== 1. TOP STATUS BAR ==================== -->
+  <header class="shrink-0 z-20 px-4 py-3 border-b border-ev-border bg-ev-bg/90 backdrop-blur-md">
+    <div class="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-2">
+      <!-- Brand + Live Vault Stats -->
+      <div class="flex items-center gap-2.5">
+        <div class="w-2.5 h-2.5 rounded-full bg-ev-emerald shadow-[0_0_10px_#34D399]" id="statusDot" title="Local IndexedDB Ready"></div>
+        <div class="flex items-baseline gap-2">
+          <span class="font-semibold tracking-tight text-base text-ev-text">EchoVault</span>
+          <span class="font-mono text-[11px] px-1.5 py-0.5 rounded bg-ev-surface border border-ev-border text-ev-muted">v2.1</span>
+        </div>
+        <span id="memoryCountBadge" class="font-mono text-[11px] px-2 py-0.5 rounded-full bg-ev-surface border border-ev-border text-ev-muted">
+          0 memories
+        </span>
+      </div>
+
+      <!-- Utility Controls -->
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <!-- Tier 2 Capture Mode Toggle -->
+        <button
+          id="tierToggleBtn"
+          type="button"
+          title="Toggle between Instant Draft STT and Deferred Offline Queue"
+          class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-muted hover:text-ev-text transition"
+        >
+          <span id="tierToggleDot" class="w-1.5 h-1.5 rounded-full bg-ev-cyan"></span>
+          <span id="tierToggleLabel">Instant Draft</span>
+        </button>
+
+        <!-- Upgrade Queued Button (Visible/Active when queued notes exist) -->
+        <button
+          id="upgradeQueuedBtn"
+          type="button"
+          class="hidden items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-ev-amber/10 hover:bg-ev-amber/20 border border-ev-amber/30 text-ev-amber transition"
+        >
+          <span>Upgrade Queued</span>
+          <span id="queuedCountBadge" class="font-mono text-[11px] px-1 rounded bg-ev-amber/20">0</span>
+        </button>
+
+        <!-- Seed Demo Data -->
+        <button
+          id="seedDemoBtn"
+          type="button"
+          class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-muted hover:text-ev-text transition"
+        >
+          + Demo
+        </button>
+
+        <!-- Brain Graph Web -->
+        <button
+          id="openGraphBtn"
+          type="button"
+          class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-purple hover:border-ev-purple/50 transition"
+        >
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3" />
+            <circle cx="5" cy="6" r="2" />
+            <circle cx="19" cy="6" r="2" />
+            <circle cx="5" cy="18" r="2" />
+            <circle cx="19" cy="18" r="2" />
+            <path d="M9.8 10.2 6.5 7.5M14.2 10.2l3.3-2.7M9.8 13.8l-3.3 2.7M14.2 13.8l3.3 2.7" />
+          </svg>
+          <span>Memory Web</span>
+        </button>
+
+        <!-- Sync JSON Export -->
+        <button
+          id="syncJsonBtn"
+          type="button"
+          title="Export local brain_index.json snapshot"
+          class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-emerald hover:border-ev-emerald/50 transition"
+        >
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span>Sync JSON</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== 2. MINIMAL "NO-WALL" CAPTURE CANVAS ==================== -->
+  <main class="relative flex-1 flex flex-col items-center justify-center px-4 pb-28 overflow-hidden">
+    <!-- Subtle radial ambient backdrop -->
+    <div id="ambientBackdrop" class="pointer-events-none absolute inset-0 opacity-30 transition-opacity duration-500"
+      style="background: radial-gradient(circle at 50% 45%, rgba(56, 189, 248, 0.08) 0%, transparent 60%);">
+    </div>
+
+    <!-- Capture Status Label -->
+    <div class="z-10 mb-6 text-center space-y-1.5">
+      <div id="captureStatusPill" class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-ev-surface border border-ev-border text-xs font-mono text-ev-muted">
+        <span id="captureStatusDot" class="w-2 h-2 rounded-full bg-ev-muted/60"></span>
+        <span id="captureStatusText">Tap orb to capture a thought</span>
+      </div>
+      <div id="recordingTimer" class="hidden font-mono text-sm text-ev-coral tracking-wider">00:00</div>
+    </div>
+
+    <!-- Central Recording Orb + Reactive Pulse Rings -->
+    <div class="relative z-10 flex items-center justify-center my-2">
+      <!-- Web Audio Reactive Outer Ring -->
+      <div
+        id="orbPulseOuter"
+        class="pointer-events-none absolute w-48 h-48 rounded-full border border-white/5 transition-transform duration-75 animate-breathe"
+      ></div>
+      <!-- Secondary Pulse Ring -->
+      <div
+        id="orbPulseInner"
+        class="pointer-events-none absolute w-40 h-40 rounded-full border border-white/10 transition-transform duration-75"
+      ></div>
+
+      <!-- Main Tap Orb Button -->
+      <button
+        id="captureOrbBtn"
+        type="button"
+        aria-label="Start or stop voice capture"
+        class="relative w-32 h-32 rounded-full orb-idle flex flex-col items-center justify-center gap-1.5 transition-all duration-200 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-ev-cyan"
+      >
+        <svg id="orbMicIcon" class="w-9 h-9 text-ev-text transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+          <line x1="12" y1="19" x2="12" y2="22" />
+        </svg>
+        <svg id="orbStopIcon" class="hidden w-8 h-8 text-white" viewBox="0 0 24 24" fill="currentColor">
+          <rect x="6" y="6" width="12" height="12" rx="2.5" />
+        </svg>
+        <span id="orbHintText" class="font-mono text-[10px] uppercase tracking-widest text-ev-muted">Speak</span>
+      </button>
+    </div>
+
+    <!-- Live Transcript Box (visible during recording or when text exists) -->
+    <div id="liveTranscriptBox" class="hidden z-10 mt-6 w-full max-w-md rounded-xl bg-ev-surface/90 border border-ev-border p-3.5 text-sm leading-relaxed text-ev-text shadow-lg">
+      <div class="flex items-center justify-between mb-1.5">
+        <span class="font-mono text-[10px] uppercase tracking-wider text-ev-muted" id="liveTranscriptLabel">Live Draft</span>
+        <span class="font-mono text-[10px] text-ev-muted" id="speechApiStatus">Web Speech API</span>
+      </div>
+      <p id="liveTranscriptText" class="text-ev-text/90 min-h-[1.5rem] whitespace-pre-wrap select-text"></p>
+    </div>
+
+    <!-- Subtle Quick Text Fallback (Desktop / Quiet Mode) -->
+    <form id="quickTextForm" class="z-10 mt-6 w-full max-w-md flex items-center gap-2">
+      <input
+        id="quickTextInput"
+        type="text"
+        placeholder="Or type a quick thought (e.g. Meet Sarah at Blue Bottle tomorrow 3pm)..."
+        class="flex-1 bg-ev-surface/70 focus:bg-ev-surface border border-ev-border focus:border-ev-cyan/60 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-ev-text placeholder:text-ev-muted/60 focus:outline-none transition select-text"
+      />
+      <button
+        type="submit"
+        class="px-3.5 py-2.5 rounded-xl text-xs font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-text transition shrink-0"
+      >
+        Save
+      </button>
+    </form>
+
+    <!-- Ephemeral System Notice -->
+    <div id="systemNotice" class="hidden z-10 mt-3 px-3 py-1.5 rounded-lg bg-ev-surface border border-ev-border text-xs text-ev-muted"></div>
+  </main>
+
+  <!-- ==================== 3. POST-CAPTURE "VERIFY & LAUNCH ACTION" TOAST ==================== -->
+  <div
+    id="actionToast"
+    class="hidden fixed bottom-20 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-lg rounded-2xl glass-surface border border-ev-border shadow-2xl p-4 drawer-enter"
+  >
+    <div class="flex items-start justify-between gap-3 mb-3">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-ev-emerald"></span>
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-ev-text">Verify & Launch Action</h3>
+          <span id="toastTierTag" class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-ev-bg border border-ev-border text-ev-muted">saved</span>
+        </div>
+        <p id="toastTranscriptPreview" class="mt-1 text-xs text-ev-muted line-clamp-2 select-text"></p>
+      </div>
+      <button id="closeToastBtn" type="button" class="p-1 rounded-lg text-ev-muted hover:text-ev-text hover:bg-ev-bg/60 transition" aria-label="Dismiss toast">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M18 6 6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- Confidence + Inline Edit Guardrail Fields -->
+    <div class="space-y-2.5">
+      <!-- Editable Place Guardrail -->
+      <div class="flex flex-col sm:flex-row sm:items-center gap-2 p-2 rounded-xl bg-ev-bg/70 border border-ev-border">
+        <div class="flex items-center gap-2 flex-1 min-w-0">
+          <span class="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-ev-cyan/15 text-ev-cyan shrink-0">Place</span>
+          <input
+            id="toastPlaceInput"
+            type="text"
+            placeholder="Verify or enter place..."
+            class="w-full bg-transparent text-xs text-ev-text placeholder:text-ev-muted/50 focus:outline-none select-text"
+          />
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="toastMapsBtn" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-ev-cyan/15 hover:bg-ev-cyan/25 text-ev-cyan border border-ev-cyan/30 transition">
+            Maps
+          </button>
+          <button id="toastWazeBtn" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-ev-cyan/10 hover:bg-ev-cyan/20 text-ev-cyan border border-ev-cyan/20 transition">
+            Waze
+          </button>
+        </div>
+      </div>
+
+      <!-- Editable Time / Alarm Guardrail -->
+      <div class="flex flex-col sm:flex-row sm:items-center gap-2 p-2 rounded-xl bg-ev-bg/70 border border-ev-border">
+        <div class="flex items-center gap-2 flex-1 min-w-0">
+          <span class="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-ev-amber/15 text-ev-amber shrink-0">Alarm</span>
+          <input
+            id="toastTimeInput"
+            type="text"
+            placeholder="e.g. tomorrow at 3pm"
+            class="w-28 sm:w-36 bg-transparent text-xs text-ev-text placeholder:text-ev-muted/50 focus:outline-none border-r border-ev-border pr-2 select-text"
+          />
+          <input
+            id="toastAlarmTitleInput"
+            type="text"
+            placeholder="Reminder title..."
+            class="flex-1 min-w-0 bg-transparent text-xs text-ev-text placeholder:text-ev-muted/50 focus:outline-none select-text"
+          />
+        </div>
+        <button id="toastIcsBtn" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-ev-amber/15 hover:bg-ev-amber/25 text-ev-amber border border-ev-amber/30 transition shrink-0">
+          Download .ics
+        </button>
+      </div>
+
+      <!-- WhatsApp Share Row -->
+      <div class="flex items-center justify-between gap-2 pt-0.5">
+        <div class="flex items-center gap-1.5 flex-wrap" id="toastEntityBadges"></div>
+        <button id="toastWhatsappBtn" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-ev-emerald/15 hover:bg-ev-emerald/25 text-ev-emerald border border-ev-emerald/30 transition shrink-0">
+          WhatsApp Share
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 4. BOTTOM "ASK" VOICE SEARCH DOCK ==================== -->
+  <footer class="shrink-0 z-20 px-4 py-3 border-t border-ev-border bg-ev-bg/95 backdrop-blur-md">
+    <div class="max-w-xl mx-auto flex items-center gap-2">
+      <button
+        id="askVoiceBtn"
+        type="button"
+        class="flex items-center gap-2 px-4 py-2.5 rounded-xl font-medium text-xs sm:text-sm bg-ev-cyan/15 hover:bg-ev-cyan/25 text-ev-cyan border border-ev-cyan/35 transition shrink-0"
+      >
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+          <line x1="12" y1="19" x2="12" y2="22" />
+        </svg>
+        <span id="askVoiceLabel">Ask</span>
+      </button>
+
+      <div class="relative flex-1">
+        <input
+          id="askSearchInput"
+          type="text"
+          placeholder="Ask your memories (places, people, topics)..."
+          class="w-full bg-ev-surface border border-ev-border focus:border-ev-cyan/60 rounded-xl pl-3.5 pr-9 py-2.5 text-xs sm:text-sm text-ev-text placeholder:text-ev-muted/60 focus:outline-none transition select-text"
+        />
+        <button
+          id="openRecallAllBtn"
+          type="button"
+          title="Open Recall Drawer"
+          class="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-ev-muted hover:text-ev-cyan transition"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.3-4.3" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ==================== 5. RECALL & ACTION ROUTER DRAWER ==================== -->
+  <div id="recallDrawer" class="hidden fixed inset-0 z-40 flex flex-col justify-end sm:justify-center sm:items-center bg-black/70 backdrop-blur-sm">
+    <div class="w-full sm:max-w-2xl max-h-[88dvh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-ev-bg border border-ev-border shadow-2xl drawer-enter overflow-hidden">
+      <!-- Drawer Header -->
+      <div class="shrink-0 px-4 py-3.5 border-b border-ev-border bg-ev-surface/80 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-2 h-2 rounded-full bg-ev-cyan"></span>
+          <h2 class="text-sm font-semibold text-ev-text truncate">Memory Recall</h2>
+          <span id="recallFilterChip" class="hidden font-mono text-[11px] px-2 py-0.5 rounded-full bg-ev-purple/15 text-ev-purple border border-ev-purple/30 truncate"></span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="recallSpeakBtn" type="button" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-ev-cyan/15 hover:bg-ev-cyan/25 text-ev-cyan border border-ev-cyan/30 transition">
+            Voice Query
+          </button>
+          <button id="closeRecallBtn" type="button" class="p-1.5 rounded-lg text-ev-muted hover:text-ev-text hover:bg-ev-surfaceHover transition" aria-label="Close recall drawer">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Drawer Search Bar -->
+      <div class="shrink-0 px-4 py-2.5 border-b border-ev-border bg-ev-bg flex items-center gap-2">
+        <input
+          id="drawerSearchInput"
+          type="text"
+          placeholder="Filter by keyword, person, place, or topic..."
+          class="flex-1 bg-ev-surface border border-ev-border focus:border-ev-cyan/60 rounded-xl px-3 py-2 text-xs sm:text-sm text-ev-text placeholder:text-ev-muted/60 focus:outline-none select-text"
+        />
+        <button id="clearRecallFilterBtn" type="button" class="px-2.5 py-2 rounded-xl text-xs text-ev-muted hover:text-ev-text bg-ev-surface border border-ev-border transition">
+          All
+        </button>
+      </div>
+
+      <!-- Ranked Memory Cards List -->
+      <div id="recallResultsList" class="flex-1 overflow-y-auto p-4 space-y-3 select-text">
+        <!-- Populated dynamically -->
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 6. INTERACTIVE HUB-CLUSTERED MEMORY WEB (<canvas>) ==================== -->
+  <div id="graphModal" class="hidden fixed inset-0 z-50 flex flex-col bg-ev-bg">
+    <!-- Graph Top Bar -->
+    <div class="shrink-0 px-4 py-3 border-b border-ev-border bg-ev-surface/90 backdrop-blur-md flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-3">
+        <h2 class="text-sm font-semibold text-ev-text">Hub-Clustered Memory Web</h2>
+        <div class="hidden sm:flex items-center gap-3 text-[11px] font-mono text-ev-muted">
+          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-ev-cyan"></span>Places</span>
+          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-ev-amber"></span>Contacts</span>
+          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-ev-purple"></span>Topics</span>
+          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-ev-emerald"></span>Memories</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <button id="graphZoomOutBtn" type="button" class="px-2.5 py-1 rounded-lg text-xs font-mono bg-ev-bg border border-ev-border text-ev-muted hover:text-ev-text">-</button>
+        <button id="graphResetViewBtn" type="button" class="px-2.5 py-1 rounded-lg text-xs font-mono bg-ev-bg border border-ev-border text-ev-muted hover:text-ev-text">Fit</button>
+        <button id="graphZoomInBtn" type="button" class="px-2.5 py-1 rounded-lg text-xs font-mono bg-ev-bg border border-ev-border text-ev-muted hover:text-ev-text">+</button>
+        <button id="closeGraphBtn" type="button" class="ml-2 px-3 py-1 rounded-lg text-xs font-medium bg-ev-surfaceHover border border-ev-border text-ev-text hover:border-ev-muted transition">
+          Close
+        </button>
+      </div>
+    </div>
+
+    <!-- Canvas Container -->
+    <div class="relative flex-1 overflow-hidden">
+      <canvas id="brainCanvas" class="w-full h-full block cursor-grab active:cursor-grabbing"></canvas>
+
+      <!-- Mobile Legend & Hint -->
+      <div class="pointer-events-none absolute bottom-4 left-4 right-4 flex flex-wrap items-end justify-between gap-2">
+        <div class="pointer-events-auto px-3 py-2 rounded-xl glass-surface border border-ev-border text-[11px] text-ev-muted space-y-1">
+          <div class="flex sm:hidden items-center gap-2.5 font-mono">
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-ev-cyan"></span>Place</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-ev-amber"></span>Contact</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-ev-purple"></span>Topic</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-ev-emerald"></span>Note</span>
+          </div>
+          <div>Drag background to pan · Scroll/Pinch to zoom · Tap any node to recall</div>
+        </div>
+
+        <div id="graphHoverBadge" class="hidden px-3 py-1.5 rounded-xl glass-surface border border-ev-border text-xs font-mono text-ev-text"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== APPLICATION LOGIC ==================== -->
+  <script>
+    (() => {
+      'use strict';
+
+      /* ==========================================================================
+       * 1. INDEXEDDB PERSISTENCE LAYER (EchoVaultDB_v21 / store: memories)
+       * ========================================================================== */
+      const DB_NAME = 'EchoVaultDB_v21';
+      const DB_VERSION = 1;
+      const STORE_NAME = 'memories';
+
+      const dbApi = {
+        db: null,
+        async init() {
+          if (this.db) return this.db;
+          return new Promise((resolve, reject) => {
+            const req = indexedDB.open(DB_NAME, DB_VERSION);
+            req.onupgradeneeded = (e) => {
+              const db = e.target.result;
+              if (!db.objectStoreNames.contains(STORE_NAME)) {
+                const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+                store.createIndex('createdAt', 'createdAt', { unique: false });
+                store.createIndex('transcriptionTier', 'transcriptionTier', { unique: false });
+              }
+            };
+            req.onsuccess = (e) => {
+              this.db = e.target.result;
+              resolve(this.db);
+            };
+            req.onerror = () => reject(req.error);
+          });
+        },
+        async getAll() {
+          const db = await this.init();
+          return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readonly');
+            const req = tx.objectStore(STORE_NAME).getAll();
+            req.onsuccess = () => resolve(req.result || []);
+            req.onerror = () => reject(req.error);
+          });
+        },
+        async put(memory) {
+          const db = await this.init();
+          return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            const req = tx.objectStore(STORE_NAME).put(memory);
+            req.onsuccess = () => resolve(memory);
+            req.onerror = () => reject(req.error);
+          });
+        },
+        async putMany(memories) {
+          const db = await this.init();
+          return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            const store = tx.objectStore(STORE_NAME);
+            memories.forEach((m) => store.put(m));
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          });
+        },
+        async get(id) {
+          const db = await this.init();
+          return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readonly');
+            const req = tx.objectStore(STORE_NAME).get(id);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => reject(req.error);
+          });
+        },
+        async delete(id) {
+          const db = await this.init();
+          return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            const req = tx.objectStore(STORE_NAME).delete(id);
+            req.onsuccess = () => resolve();
+            req.onerror = () => reject(req.error);
+          });
+        }
+      };
+
+      /* ==========================================================================
+       * 2. GRACEFUL DECAY & ENTITY PARSER (PLACE, TIME, CONTACT, KEYWORDS)
+       * ========================================================================== */
+      function computeEffectiveWarmth(memory, now = Date.now()) {
+        const anchor = memory.lastRecalledAt || memory.createdAt || now;
+        const ageDays = Math.max(0, (now - anchor) / 86400000);
+        const baseWarmth = typeof memory.warmth === 'number' ? memory.warmth : 1.0;
+        return Number((baseWarmth * Math.pow(0.97, ageDays)).toFixed(4));
+      }
+
+      function formatRelativeAge(ts) {
+        const diffMs = Math.max(0, Date.now() - ts);
+        const mins = Math.floor(diffMs / 60000);
+        if (mins < 1) return 'just now';
+        if (mins < 60) return `${mins}m ago`;
+        const hrs = Math.floor(mins / 60);
+        if (hrs < 24) return `${hrs}h ago`;
+        const days = Math.floor(hrs / 24);
+        return `${days}d ago`;
+      }
+
+      const STOPWORDS = new Set([
+        'a', 'an', 'and', 'are', 'as', 'at', 'be', 'been', 'but', 'by', 'call', 'can',
+        'could', 'did', 'do', 'does', 'email', 'for', 'from', 'get', 'go', 'going',
+        'got', 'had', 'has', 'have', 'he', 'her', 'here', 'him', 'his', 'how', 'i',
+        'if', 'in', 'into', 'is', 'it', 'its', 'just', 'let', 'like', 'me', 'meet',
+        'message', 'my', 'near', 'need', 'next', 'not', 'now', 'of', 'on', 'or', 'our',
+        'out', 'ping', 'remind', 'reminder', 'say', 'see', 'send', 'she', 'should',
+        'so', 'some', 'tell', 'text', 'that', 'the', 'their', 'them', 'then', 'there',
+        'they', 'this', 'to', 'today', 'tomorrow', 'tonight', 'up', 'us', 'visit',
+        'want', 'was', 'we', 'were', 'what', 'when', 'where', 'who', 'will', 'with',
+        'would', 'you', 'your', 'am', 'pm', 'monday', 'tuesday', 'wednesday',
+        'thursday', 'friday', 'saturday', 'sunday', 'morning', 'afternoon', 'evening',
+        'hours', 'hour', 'minutes', 'minute', 'remember', 'note', 'about', 'check'
+      ]);
+
+      function dedupeClean(arr) {
+        const seen = new Set();
+        const out = [];
+        for (const item of arr) {
+          const clean = item.replace(/^[,.\s]+|[,.\s]+$/g, '').trim();
+          if (!clean || clean.length < 2) continue;
+          const key = clean.toLowerCase();
+          if (!seen.has(key)) {
+            seen.add(key);
+            out.push(clean);
+          }
+        }
+        return out;
+      }
+
+      function extractEntities(text) {
+        const raw = (text || '').trim();
+        if (!raw) {
+          return { places: [], times: [], contacts: [], keywords: [] };
+        }
+
+        const places = [];
+        const times = [];
+        const contacts = [];
+
+        // 1) TIME extraction
+        const timePatterns = [
+          /\b(?:today|tomorrow|tonight)\s+(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm)?\b/gi,
+          /\b(?:next|this)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+(?:at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?|morning|afternoon|evening))?\b/gi,
+          /\b(?:on\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi,
+          /\bin\s+\d+\s+(?:minute|minutes|min|mins|hour|hours|hr|hrs|day|days)\b/gi,
+          /\b(?:at|by)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi,
+          /\b\d{1,2}:\d{2}\s*(?:am|pm)?\b/gi,
+          /\b(?:tomorrow|tonight|today\s+evening|this\s+evening|this\s+afternoon)\b/gi
+        ];
+        for (const re of timePatterns) {
+          const matches = raw.match(re);
+          if (matches) times.push(...matches.map((m) => m.replace(/^(?:at|by|on)\s+/i, '').trim()));
+        }
+
+        // 2) CONTACT extraction (case-insensitive trigger verbs, capitalized proper name)
+        const contactVerbsRe = /\b(?:call|text|message|email|meet|meeting|with|ask|tell|ping|whatsapp|dm|reply\s+to)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\b/gi;
+        let match;
+        while ((match = contactVerbsRe.exec(raw)) !== null) {
+          const candidate = match[1];
+          if (/^[A-Z]/.test(candidate) && !/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Today|Tomorrow|Tonight|The|My)$/i.test(candidate)) {
+            contacts.push(candidate);
+          }
+        }
+        const mentionRe = /@([A-Za-z0-9_]{2,24})/g;
+        while ((match = mentionRe.exec(raw)) !== null) {
+          contacts.push(match[1]);
+        }
+
+        // 3) PLACE extraction
+        const placePrepRe = /\b(?:at|to|near|visit|inside|outside|from)\s+(?:the\s+)?([A-Z][A-Za-z0-9'&-]+(?:\s+[A-Z][A-Za-z0-9'&-]+){0,3})/g;
+        while ((match = placePrepRe.exec(raw)) !== null) {
+          const cand = match[1].trim();
+          const isContact = contacts.some((c) => c.toLowerCase() === cand.toLowerCase());
+          const isDay = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Today|Tomorrow|Tonight)$/i.test(cand);
+          if (!isContact && !isDay) {
+            places.push(cand);
+          }
+        }
+        const venueRe = /\b([A-Za-z0-9'&-]+(?:\s+[A-Za-z0-9'&-]+){0,2}\s+(?:Cafe|Coffee|Office|Station|Airport|Hospital|Clinic|Gym|Mall|Park|Street|St|Ave|Avenue|Road|Rd|Studio|Market|Hotel|Restaurant|Library|Bistro|Lab|HQ))\b/gi;
+        while ((match = venueRe.exec(raw)) !== null) {
+          places.push(match[1].trim());
+        }
+
+        const cleanPlaces = dedupeClean(places);
+        const cleanTimes = dedupeClean(times);
+        const cleanContacts = dedupeClean(contacts);
+
+        // 4) KEYWORDS extraction (topics)
+        const entityWords = new Set(
+          [...cleanPlaces, ...cleanTimes, ...cleanContacts]
+            .join(' ')
+            .toLowerCase()
+            .split(/[^a-z0-9]+/)
+            .filter(Boolean)
+        );
+        const tokens = raw
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((w) => w.length >= 3 && !STOPWORDS.has(w) && !entityWords.has(w) && !/^\d+$/.test(w));
+
+        const keywords = dedupeClean(tokens).slice(0, 6);
+
+        return {
+          places: cleanPlaces,
+          times: cleanTimes,
+          contacts: cleanContacts,
+          keywords
+        };
+      }
+
+      /* ==========================================================================
+       * 3. MEMORY GRAPH ENGINE (JACCARD + ENTITY LINKS + HYBRID SEARCH)
+       * ========================================================================== */
+      function tokenizeForSimilarity(memory) {
+        const textTokens = (memory.transcript || '')
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((w) => w.length >= 3 && !STOPWORDS.has(w));
+        const ents = memory.entities || { places: [], times: [], contacts: [], keywords: [] };
+        const entityTokens = [
+          ...(ents.places || []).map((p) => `place:${p.toLowerCase()}`),
+          ...(ents.contacts || []).map((c) => `contact:${c.toLowerCase()}`),
+          ...(ents.keywords || []).map((k) => `topic:${k.toLowerCase()}`)
+        ];
+        return new Set([...textTokens, ...entityTokens]);
+      }
+
+      function computeJaccard(setA, setB) {
+        if (!setA.size || !setB.size) return 0;
+        let intersection = 0;
+        for (const item of setA) {
+          if (setB.has(item)) intersection++;
+        }
+        const union = setA.size + setB.size - intersection;
+        return union === 0 ? 0 : intersection / union;
+      }
+
+      async function rebuildAllGraphLinks() {
+        const all = await dbApi.getAll();
+        const tokenSets = new Map();
+        for (const m of all) {
+          tokenSets.set(m.id, tokenizeForSimilarity(m));
+        }
+
+        const updated = all.map((m) => {
+          const setA = tokenSets.get(m.id);
+          const links = [];
+          for (const other of all) {
+            if (other.id === m.id) continue;
+            const setB = tokenSets.get(other.id);
+            const score = computeJaccard(setA, setB);
+            if (score >= 0.12) {
+              const shared = [];
+              for (const t of setA) {
+                if (setB.has(t)) shared.push(t.replace(/^(place|contact|topic):/, ''));
+              }
+              links.push({
+                targetId: other.id,
+                score: Number(score.toFixed(3)),
+                reason: shared.slice(0, 2).join(', ')
+              });
+            }
+          }
+          links.sort((a, b) => b.score - a.score);
+          return { ...m, links: links.slice(0, 6) };
+        });
+
+        await dbApi.putMany(updated);
+        return updated;
+      }
+
+      function hybridSearchMemories(memories, query) {
+        const q = (query || '').trim().toLowerCase();
+        const now = Date.now();
+
+        if (!q) {
+          return memories
+            .map((m) => ({
+              memory: m,
+              score: computeEffectiveWarmth(m, now),
+              via1Hop: false,
+              hopReason: ''
+            }))
+            .sort((a, b) => b.score - a.score);
+        }
+
+        const qTokens = q.split(/[^a-z0-9]+/).filter((w) => w.length >= 2 && !STOPWORDS.has(w));
+        const directMatches = new Map();
+
+        for (const m of memories) {
+          const transcript = (m.transcript || '').toLowerCase();
+          const ents = m.entities || { places: [], times: [], contacts: [], keywords: [] };
+          const allEnts = [...(ents.places || []), ...(ents.times || []), ...(ents.contacts || []), ...(ents.keywords || [])]
+            .map((e) => e.toLowerCase());
+
+          let keywordScore = 0;
+          if (transcript.includes(q)) keywordScore += 2.5;
+          for (const qt of qTokens) {
+            if (transcript.includes(qt)) keywordScore += 1.0;
+          }
+
+          let entityBoost = 0;
+          for (const ent of allEnts) {
+            if (ent === q || ent.includes(q)) entityBoost += 2.2;
+            for (const qt of qTokens) {
+              if (ent.includes(qt)) entityBoost += 1.1;
+            }
+          }
+
+          if (keywordScore > 0 || entityBoost > 0) {
+            const effWarmth = computeEffectiveWarmth(m, now);
+            const total = keywordScore + entityBoost + effWarmth * 1.4;
+            directMatches.set(m.id, {
+              memory: m,
+              score: total,
+              via1Hop: false,
+              hopReason: ''
+            });
+          }
+        }
+
+        // 1-hop graph neighbor expansion
+        const byId = new Map(memories.map((m) => [m.id, m]));
+        const hopMatches = new Map();
+        for (const entry of directMatches.values()) {
+          const links = entry.memory.links || [];
+          for (const link of links) {
+            if (directMatches.has(link.targetId)) continue;
+            const neighbor = byId.get(link.targetId);
+            if (!neighbor) continue;
+            const effWarmth = computeEffectiveWarmth(neighbor, now);
+            const hopScore = entry.score * 0.45 * (0.5 + link.score) + effWarmth * 0.6;
+            const existing = hopMatches.get(neighbor.id);
+            if (!existing || hopScore > existing.score) {
+              hopMatches.set(neighbor.id, {
+                memory: neighbor,
+                score: hopScore,
+                via1Hop: true,
+                hopReason: link.reason || 'linked context'
+              });
+            }
+          }
+        }
+
+        return [...directMatches.values(), ...hopMatches.values()].sort((a, b) => b.score - a.score);
+      }
+
+      /* ==========================================================================
+       * 4. ZERO-API DEVICE HANDOFFS (MAPS, WAZE, RFC 5545 .ICS, WHATSAPP)
+       * ========================================================================== */
+      function openGoogleMaps(place) {
+        const q = (place || '').trim();
+        if (!q) return showNotice('Enter a place name first.');
+        window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`, '_blank', 'noopener,noreferrer');
+      }
+
+      function openWaze(place) {
+        const q = (place || '').trim();
+        if (!q) return showNotice('Enter a place name first.');
+        window.open(`https://waze.com/ul?q=${encodeURIComponent(q)}&navigate=yes`, '_blank', 'noopener,noreferrer');
+      }
+
+      function openWhatsApp(text) {
+        const msg = (text || '').trim();
+        if (!msg) return showNotice('Nothing to share.');
+        window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
+      }
+
+      function parseNaturalTimeToDate(timeText) {
+        const now = new Date();
+        const target = new Date(now.getTime());
+        const txt = (timeText || '').toLowerCase().trim();
+
+        if (!txt) {
+          target.setHours(now.getHours() + 1, 0, 0, 0);
+          return target;
+        }
+
+        // Relative "in N hours/minutes/days"
+        const relMatch = txt.match(/in\s+(\d+)\s+(minute|minutes|min|mins|hour|hours|hr|hrs|day|days)/i);
+        if (relMatch) {
+          const val = parseInt(relMatch[1], 10);
+          const unit = relMatch[2].toLowerCase();
+          if (unit.startsWith('min')) return new Date(now.getTime() + val * 60000);
+          if (unit.startsWith('h')) return new Date(now.getTime() + val * 3600000);
+          if (unit.startsWith('d')) target.setDate(target.getDate() + val);
+        }
+
+        // Day shift
+        if (txt.includes('tomorrow')) {
+          target.setDate(target.getDate() + 1);
+        } else {
+          const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+          for (let i = 0; i < weekdays.length; i++) {
+            if (txt.includes(weekdays[i])) {
+              let delta = (i - now.getDay() + 7) % 7;
+              if (delta === 0 || txt.includes('next ' + weekdays[i])) delta = delta === 0 ? 7 : delta;
+              target.setDate(target.getDate() + delta);
+              break;
+            }
+          }
+        }
+
+        // Time of day
+        const clockMatch = txt.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+        if (clockMatch && !relMatch) {
+          let hour = parseInt(clockMatch[1], 10);
+          const min = clockMatch[2] ? parseInt(clockMatch[2], 10) : 0;
+          const meridiem = (clockMatch[3] || '').toLowerCase();
+          if (meridiem === 'pm' && hour < 12) hour += 12;
+          if (meridiem === 'am' && hour === 12) hour = 0;
+          if (!meridiem && hour <= 7 && !txt.includes('morning')) {
+            // Heuristic: "at 3" usually means 3pm unless morning is specified
+            hour += 12;
+          }
+          target.setHours(hour, min, 0, 0);
+          if (!txt.includes('tomorrow') && target.getTime() <= now.getTime()) {
+            target.setDate(target.getDate() + 1);
+          }
+          return target;
+        }
+
+        if (txt.includes('morning')) target.setHours(9, 0, 0, 0);
+        else if (txt.includes('afternoon')) target.setHours(14, 0, 0, 0);
+        else if (txt.includes('evening') || txt.includes('tonight')) target.setHours(19, 0, 0, 0);
+        else target.setHours(now.getHours() + 1, 0, 0, 0);
+
+        return target;
+      }
+
+      function toIcsUtcString(date) {
+        return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+      }
+
+      function escapeIcsText(str) {
+        return (str || '')
+          .replace(/\\/g, '\\\\')
+          .replace(/;/g, '\\;')
+          .replace(/,/g, '\\,')
+          .replace(/\r?\n/g, '\\n');
+      }
+
+      function downloadIcsReminder(timeText, titleText, descriptionText = '') {
+        const startDate = parseNaturalTimeToDate(timeText);
+        const endDate = new Date(startDate.getTime() + 30 * 60000);
+        const uid = `echovault-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@local`;
+        const summary = escapeIcsText((titleText || 'EchoVault Reminder').trim());
+        const desc = escapeIcsText((descriptionText || titleText || '').trim());
+
+        const icsLines = [
+          'BEGIN:VCALENDAR',
+          'VERSION:2.0',
+          'PRODID:-//EchoVault//Local Memory Router v2.1//EN',
+          'CALSCALE:GREGORIAN',
+          'METHOD:PUBLISH',
+          'BEGIN:VEVENT',
+          `UID:${uid}`,
+          `DTSTAMP:${toIcsUtcString(new Date())}`,
+          `DTSTART:${toIcsUtcString(startDate)}`,
+          `DTEND:${toIcsUtcString(endDate)}`,
+          `SUMMARY:${summary}`,
+          `DESCRIPTION:${desc}`,
+          'BEGIN:VALARM',
+          'ACTION:DISPLAY',
+          `DESCRIPTION:${summary}`,
+          'TRIGGER:-PT0M',
+          'END:VALARM',
+          'END:VEVENT',
+          'END:VCALENDAR'
+        ].join('\r\n');
+
+        const blob = new Blob([icsLines], { type: 'text/calendar;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `echovault-alarm-${startDate.toISOString().slice(0, 10)}.ics`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showNotice(`Alarm .ics downloaded for ${startDate.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`);
+      }
+
+      /* ==========================================================================
+       * 5. STATE & UI REFERENCES
+       * ========================================================================== */
+      const state = {
+        memories: [],
+        isRecording: false,
+        captureMode: 'draft', // 'draft' | 'queued'
+        mediaRecorder: null,
+        mediaStream: null,
+        audioChunks: [],
+        audioMimeType: '',
+        audioCtx: null,
+        analyser: null,
+        pulseRafId: null,
+        recordStartMs: 0,
+        timerInterval: null,
+        speechRec: null,
+        liveFinalTranscript: '',
+        liveInterimTranscript: '',
+        toastMemoryId: null,
+        recallQuery: '',
+        recallFilterTag: '',
+        isVoiceSearching: false,
+        activeAudioUrl: null,
+        activeAudioEl: null
+      };
+
+      const el = {
+        memoryCountBadge: document.getElementById('memoryCountBadge'),
+        tierToggleBtn: document.getElementById('tierToggleBtn'),
+        tierToggleDot: document.getElementById('tierToggleDot'),
+        tierToggleLabel: document.getElementById('tierToggleLabel'),
+        upgradeQueuedBtn: document.getElementById('upgradeQueuedBtn'),
+        queuedCountBadge: document.getElementById('queuedCountBadge'),
+        seedDemoBtn: document.getElementById('seedDemoBtn'),
+        openGraphBtn: document.getElementById('openGraphBtn'),
+        syncJsonBtn: document.getElementById('syncJsonBtn'),
+
+        ambientBackdrop: document.getElementById('ambientBackdrop'),
+        captureStatusDot: document.getElementById('captureStatusDot'),
+        captureStatusText: document.getElementById('captureStatusText'),
+        recordingTimer: document.getElementById('recordingTimer'),
+        orbPulseOuter: document.getElementById('orbPulseOuter'),
+        orbPulseInner: document.getElementById('orbPulseInner'),
+        captureOrbBtn: document.getElementById('captureOrbBtn'),
+        orbMicIcon: document.getElementById('orbMicIcon'),
+        orbStopIcon: document.getElementById('orbStopIcon'),
+        orbHintText: document.getElementById('orbHintText'),
+        liveTranscriptBox: document.getElementById('liveTranscriptBox'),
+        liveTranscriptLabel: document.getElementById('liveTranscriptLabel'),
+        liveTranscriptText: document.getElementById('liveTranscriptText'),
+        speechApiStatus: document.getElementById('speechApiStatus'),
+        quickTextForm: document.getElementById('quickTextForm'),
+        quickTextInput: document.getElementById('quickTextInput'),
+        systemNotice: document.getElementById('systemNotice'),
+
+        actionToast: document.getElementById('actionToast'),
+        closeToastBtn: document.getElementById('closeToastBtn'),
+        toastTierTag: document.getElementById('toastTierTag'),
+        toastTranscriptPreview: document.getElementById('toastTranscriptPreview'),
+        toastPlaceInput: document.getElementById('toastPlaceInput'),
+        toastMapsBtn: document.getElementById('toastMapsBtn'),
+        toastWazeBtn: document.getElementById('toastWazeBtn'),
+        toastTimeInput: document.getElementById('toastTimeInput'),
+        toastAlarmTitleInput: document.getElementById('toastAlarmTitleInput'),
+        toastIcsBtn: document.getElementById('toastIcsBtn'),
+        toastEntityBadges: document.getElementById('toastEntityBadges'),
+        toastWhatsappBtn: document.getElementById('toastWhatsappBtn'),
+
+        askVoiceBtn: document.getElementById('askVoiceBtn'),
+        askVoiceLabel: document.getElementById('askVoiceLabel'),
+        askSearchInput: document.getElementById('askSearchInput'),
+        openRecallAllBtn: document.getElementById('openRecallAllBtn'),
+
+        recallDrawer: document.getElementById('recallDrawer'),
+        recallFilterChip: document.getElementById('recallFilterChip'),
+        recallSpeakBtn: document.getElementById('recallSpeakBtn'),
+        closeRecallBtn: document.getElementById('closeRecallBtn'),
+        drawerSearchInput: document.getElementById('drawerSearchInput'),
+        clearRecallFilterBtn: document.getElementById('clearRecallFilterBtn'),
+        recallResultsList: document.getElementById('recallResultsList'),
+
+        graphModal: document.getElementById('graphModal'),
+        brainCanvas: document.getElementById('brainCanvas'),
+        graphZoomOutBtn: document.getElementById('graphZoomOutBtn'),
+        graphResetViewBtn: document.getElementById('graphResetViewBtn'),
+        graphZoomInBtn: document.getElementById('graphZoomInBtn'),
+        closeGraphBtn: document.getElementById('closeGraphBtn'),
+        graphHoverBadge: document.getElementById('graphHoverBadge')
+      };
+
+      let noticeTimeout = null;
+      function showNotice(msg, duration = 3400) {
+        el.systemNotice.textContent = msg;
+        el.systemNotice.classList.remove('hidden');
+        clearTimeout(noticeTimeout);
+        noticeTimeout = setTimeout(() => {
+          el.systemNotice.classList.add('hidden');
+        }, duration);
+      }
+
+      async function refreshMemoriesFromDb() {
+        state.memories = await dbApi.getAll();
+        const total = state.memories.length;
+        el.memoryCountBadge.textContent = `${total} ${total === 1 ? 'memory' : 'memories'}`;
+
+        const queuedCount = state.memories.filter((m) => m.transcriptionTier === 'queued').length;
+        if (queuedCount > 0) {
+          el.upgradeQueuedBtn.classList.remove('hidden');
+          el.upgradeQueuedBtn.classList.add('inline-flex');
+          el.queuedCountBadge.textContent = String(queuedCount);
+        } else {
+          el.upgradeQueuedBtn.classList.add('hidden');
+          el.upgradeQueuedBtn.classList.remove('inline-flex');
+        }
+      }
+
+      /* ==========================================================================
+       * 6. TIER 1 AUDIO CAPTURE + WEB AUDIO PULSE + WEB SPEECH DRAFT
+       * ========================================================================== */
+      function getSupportedAudioMimeType() {
+        if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return '';
+        const candidates = [
+          'audio/webm;codecs=opus',
+          'audio/webm',
+          'audio/mp4',
+          'audio/ogg;codecs=opus'
+        ];
+        return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || '';
+      }
+
+      function getSpeechRecognitionCtor() {
+        return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+      }
+
+      function startPulseVisualizer(stream) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        try {
+          state.audioCtx = new AudioCtx();
+          const source = state.audioCtx.createMediaStreamSource(stream);
+          state.analyser = state.audioCtx.createAnalyser();
+          state.analyser.fftSize = 128;
+          source.connect(state.analyser);
+
+          const dataArray = new Uint8Array(state.analyser.frequencyBinCount);
+          const tick = () => {
+            if (!state.isRecording || !state.analyser) return;
+            state.analyser.getByteFrequencyData(dataArray);
+            let sum = 0;
+            for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
+            const avg = sum / dataArray.length;
+            const norm = Math.min(1, avg / 90);
+            const outerScale = 1 + norm * 0.42;
+            const innerScale = 1 + norm * 0.24;
+            el.orbPulseOuter.style.transform = `scale(${outerScale.toFixed(3)})`;
+            el.orbPulseInner.style.transform = `scale(${innerScale.toFixed(3)})`;
+            state.pulseRafId = requestAnimationFrame(tick);
+          };
+          tick();
+        } catch (err) {
+          console.warn('Web Audio visualizer unavailable:', err);
+        }
+      }
+
+      function stopPulseVisualizer() {
+        if (state.pulseRafId) {
+          cancelAnimationFrame(state.pulseRafId);
+          state.pulseRafId = null;
+        }
+        if (state.audioCtx) {
+          state.audioCtx.close().catch(() => {});
+          state.audioCtx = null;
+        }
+        state.analyser = null;
+        el.orbPulseOuter.style.transform = '';
+        el.orbPulseInner.style.transform = '';
+      }
+
+      function setRecordingVisuals(active) {
+        if (active) {
+          el.captureOrbBtn.classList.remove('orb-idle');
+          el.captureOrbBtn.classList.add('orb-recording');
+          el.orbMicIcon.classList.add('hidden');
+          el.orbStopIcon.classList.remove('hidden');
+          el.orbHintText.textContent = 'Stop';
+          el.orbHintText.classList.remove('text-ev-muted');
+          el.orbHintText.classList.add('text-white/90');
+
+          el.orbPulseOuter.classList.remove('animate-breathe', 'border-white/5');
+          el.orbPulseOuter.classList.add('border-ev-coral/35');
+          el.orbPulseInner.classList.remove('border-white/10');
+          el.orbPulseInner.classList.add('border-ev-coral/55');
+
+          el.captureStatusDot.className = 'w-2 h-2 rounded-full bg-ev-coral animate-pulse';
+          el.captureStatusText.textContent = state.captureMode === 'queued'
+            ? 'Recording audio (queued for offline STT)...'
+            : 'Listening & drafting...';
+          el.recordingTimer.classList.remove('hidden');
+          el.ambientBackdrop.style.background = 'radial-gradient(circle at 50% 45%, rgba(255, 90, 54, 0.16) 0%, transparent 62%)';
+        } else {
+          el.captureOrbBtn.classList.add('orb-idle');
+          el.captureOrbBtn.classList.remove('orb-recording');
+          el.orbMicIcon.classList.remove('hidden');
+          el.orbStopIcon.classList.add('hidden');
+          el.orbHintText.textContent = 'Speak';
+          el.orbHintText.classList.add('text-ev-muted');
+          el.orbHintText.classList.remove('text-white/90');
+
+          el.orbPulseOuter.classList.add('animate-breathe', 'border-white/5');
+          el.orbPulseOuter.classList.remove('border-ev-coral/35');
+          el.orbPulseInner.classList.add('border-white/10');
+          el.orbPulseInner.classList.remove('border-ev-coral/55');
+
+          el.captureStatusDot.className = 'w-2 h-2 rounded-full bg-ev-muted/60';
+          el.captureStatusText.textContent = 'Tap orb to capture a thought';
+          el.recordingTimer.classList.add('hidden');
+          el.recordingTimer.textContent = '00:00';
+          el.ambientBackdrop.style.background = 'radial-gradient(circle at 50% 45%, rgba(56, 189, 248, 0.08) 0%, transparent 60%)';
+        }
+      }
+
+      async function startRecording() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showNotice('Microphone unavailable here (requires HTTPS or localhost). Use quick text below or + Demo.');
+          return;
+        }
+
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          state.mediaStream = stream;
+          state.isRecording = true;
+          state.audioChunks = [];
+          state.liveFinalTranscript = '';
+          state.liveInterimTranscript = '';
+
+          const mimeType = getSupportedAudioMimeType();
+          state.audioMimeType = mimeType;
+          state.mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+
+          state.mediaRecorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) state.audioChunks.push(e.data);
+          };
+
+          state.mediaRecorder.onstop = async () => {
+            const finalMime = state.mediaRecorder?.mimeType || state.audioMimeType || 'audio/webm';
+            const audioBlob = new Blob(state.audioChunks, { type: finalMime });
+            const transcript = `${state.liveFinalTranscript} ${state.liveInterimTranscript}`.trim();
+
+            if (state.mediaStream) {
+              state.mediaStream.getTracks().forEach((t) => t.stop());
+              state.mediaStream = null;
+            }
+
+            await commitCapturedMemory({
+              audioBlob,
+              audioMimeType: finalMime,
+              transcript,
+              isAudioCapture: true
+            });
+          };
+
+          state.mediaRecorder.start(250);
+          startPulseVisualizer(stream);
+          setRecordingVisuals(true);
+
+          // Recording timer
+          state.recordStartMs = Date.now();
+          state.timerInterval = setInterval(() => {
+            const secs = Math.floor((Date.now() - state.recordStartMs) / 1000);
+            const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+            const ss = String(secs % 60).padStart(2, '0');
+            el.recordingTimer.textContent = `${mm}:${ss}`;
+          }, 250);
+
+          // Tier 1 Live Speech Draft (unless queued-only mode)
+          const SpeechCtor = getSpeechRecognitionCtor();
+          el.liveTranscriptBox.classList.remove('hidden');
+          if (state.captureMode === 'queued') {
+            el.liveTranscriptLabel.textContent = 'Queued Audio Mode';
+            el.speechApiStatus.textContent = 'Whisper deferred';
+            el.liveTranscriptText.textContent = 'Capturing raw Opus/MP4 audio for offline transcription...';
+          } else if (SpeechCtor) {
+            el.liveTranscriptLabel.textContent = 'Live Draft';
+            el.speechApiStatus.textContent = 'Web Speech API';
+            el.liveTranscriptText.textContent = 'Listening...';
+            const rec = new SpeechCtor();
+            rec.continuous = true;
+            rec.interimResults = true;
+            rec.lang = navigator.language || 'en-US';
+            rec.onresult = (event) => {
+              let finals = '';
+              let interims = '';
+              for (let i = 0; i < event.results.length; i++) {
+                const res = event.results[i];
+                if (res.isFinal) finals += res[0].transcript + ' ';
+                else interims += res[0].transcript;
+              }
+              state.liveFinalTranscript = finals.trim();
+              state.liveInterimTranscript = interims.trim();
+              const combined = `${state.liveFinalTranscript} ${state.liveInterimTranscript}`.trim();
+              el.liveTranscriptText.textContent = combined || 'Listening...';
+            };
+            rec.onerror = (err) => {
+              if (err.error !== 'aborted' && err.error !== 'no-speech') {
+                el.speechApiStatus.textContent = `Draft fallback (${err.error})`;
+              }
+            };
+            try {
+              rec.start();
+              state.speechRec = rec;
+            } catch (_) {}
+          } else {
+            el.liveTranscriptLabel.textContent = 'Audio Only';
+            el.speechApiStatus.textContent = 'SpeechRecognition unsupported';
+            el.liveTranscriptText.textContent = 'Audio is recording; note will queue for transcription.';
+          }
+        } catch (err) {
+          console.error(err);
+          state.isRecording = false;
+          setRecordingVisuals(false);
+          showNotice('Microphone permission denied or unavailable.');
+        }
+      }
+
+      function stopRecording() {
+        if (!state.isRecording) return;
+        state.isRecording = false;
+        clearInterval(state.timerInterval);
+        stopPulseVisualizer();
+        setRecordingVisuals(false);
+
+        if (state.speechRec) {
+          try { state.speechRec.stop(); } catch (_) {}
+          state.speechRec = null;
+        }
+
+        if (state.mediaRecorder && state.mediaRecorder.state !== 'inactive') {
+          state.mediaRecorder.stop();
+        }
+      }
+
+      /* ==========================================================================
+       * 7. NON-BLOCKING COMMIT + POST-CAPTURE CONFIDENCE TOAST
+       * ========================================================================== */
+      async function commitCapturedMemory({ audioBlob, audioMimeType, transcript, isAudioCapture }) {
+        const cleanTranscript = (transcript || '').trim();
+        let tier = 'draft';
+        if (!isAudioCapture) {
+          tier = 'text';
+        } else if (state.captureMode === 'queued' || !cleanTranscript) {
+          tier = 'queued';
+        }
+
+        const displayTranscript = cleanTranscript || (tier === 'queued' ? '[Audio queued for transcription]' : '');
+        const entities = cleanTranscript ? extractEntities(cleanTranscript) : { places: [], times: [], contacts: [], keywords: [] };
+
+        const memory = {
+          id: `mem_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          createdAt: Date.now(),
+          lastRecalledAt: null,
+          audioBlob: audioBlob || null,
+          audioMimeType: audioMimeType || null,
+          transcript: displayTranscript,
+          transcriptionTier: tier,
+          entities,
+          links: [],
+          warmth: 1.0,
+          syncState: 'local'
+        };
+
+        // 1. Immediately commit to IndexedDB (non-blocking capture)
+        await dbApi.put(memory);
+        await refreshMemoriesFromDb();
+
+        // 2. Show post-capture "Verify & Launch Action" toast immediately if entities or text exist
+        openActionToast(memory);
+
+        // 3. Defer graph linking asynchronously so UI stays instant
+        setTimeout(async () => {
+          await rebuildAllGraphLinks();
+          await refreshMemoriesFromDb();
+        }, 30);
+
+        setTimeout(() => {
+          if (!state.isRecording) el.liveTranscriptBox.classList.add('hidden');
+        }, 2500);
+      }
+
+      function openActionToast(memory) {
+        const ents = memory.entities || { places: [], times: [], contacts: [], keywords: [] };
+        state.toastMemoryId = memory.id;
+
+        el.toastTierTag.textContent = memory.transcriptionTier;
+        el.toastTranscriptPreview.textContent = memory.transcript;
+
+        el.toastPlaceInput.value = ents.places[0] || '';
+        el.toastTimeInput.value = ents.times[0] || '';
+        el.toastAlarmTitleInput.value = memory.transcriptionTier === 'queued'
+          ? 'Review voice note'
+          : memory.transcript.slice(0, 80);
+
+        el.toastEntityBadges.innerHTML = '';
+        const addChip = (label, cls) => {
+          const span = document.createElement('span');
+          span.className = `font-mono text-[10px] px-1.5 py-0.5 rounded ${cls}`;
+          span.textContent = label;
+          el.toastEntityBadges.appendChild(span);
+        };
+        (ents.contacts || []).slice(0, 2).forEach((c) => addChip(`@${c}`, 'bg-ev-amber/15 text-ev-amber'));
+        (ents.keywords || []).slice(0, 3).forEach((k) => addChip(`#${k}`, 'bg-ev-purple/15 text-ev-purple'));
+
+        el.actionToast.classList.remove('hidden');
+      }
+
+      async function persistToastEdits() {
+        if (!state.toastMemoryId) return;
+        const mem = await dbApi.get(state.toastMemoryId);
+        if (!mem) return;
+        const editedPlace = el.toastPlaceInput.value.trim();
+        const editedTime = el.toastTimeInput.value.trim();
+        if (editedPlace && !mem.entities.places.includes(editedPlace)) {
+          mem.entities.places = [editedPlace, ...mem.entities.places];
+        }
+        if (editedTime && !mem.entities.times.includes(editedTime)) {
+          mem.entities.times = [editedTime, ...mem.entities.times];
+        }
+        await dbApi.put(mem);
+      }
+
+      /* ==========================================================================
+       * 8. RECALL DRAWER (HYBRID SEARCH, AUDIO PLAYBACK, TTS, 1-TAP HANDOFFS)
+       * ========================================================================== */
+      function stopActiveAudioPlayback() {
+        if (state.activeAudioEl) {
+          state.activeAudioEl.pause();
+          state.activeAudioEl = null;
+        }
+        if (state.activeAudioUrl) {
+          URL.revokeObjectURL(state.activeAudioUrl);
+          state.activeAudioUrl = null;
+        }
+      }
+
+      async function boostMemoryWarmth(id) {
+        const mem = await dbApi.get(id);
+        if (!mem) return;
+        mem.warmth = Math.min(2.0, Number(((mem.warmth || 1.0) + 0.18).toFixed(2)));
+        mem.lastRecalledAt = Date.now();
+        await dbApi.put(mem);
+        await refreshMemoriesFromDb();
+      }
+
+      function speakMemoryTts(text) {
+        if (!('speechSynthesis' in window)) {
+          return showNotice('Text-to-Speech unavailable in this browser.');
+        }
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.rate = 1.02;
+        window.speechSynthesis.speak(utter);
+      }
+
+      function openRecallDrawer(query = '', filterLabel = '') {
+        state.recallQuery = query;
+        state.recallFilterTag = filterLabel;
+        el.drawerSearchInput.value = query;
+        el.askSearchInput.value = query;
+
+        if (filterLabel) {
+          el.recallFilterChip.textContent = filterLabel;
+          el.recallFilterChip.classList.remove('hidden');
+        } else {
+          el.recallFilterChip.classList.add('hidden');
+        }
+
+        el.recallDrawer.classList.remove('hidden');
+        renderRecallResults();
+      }
+
+      function renderRecallResults() {
+        const query = el.drawerSearchInput.value.trim();
+        const ranked = hybridSearchMemories(state.memories, query);
+
+        el.recallResultsList.innerHTML = '';
+
+        if (!ranked.length) {
+          const empty = document.createElement('div');
+          empty.className = 'py-12 text-center text-sm text-ev-muted space-y-2';
+          empty.innerHTML = state.memories.length === 0
+            ? '<p>Your vault is empty.</p><p class="text-xs">Tap the orb to record a thought or click <span class="font-mono text-ev-text">+ Demo</span> in the top bar.</p>'
+            : `<p>No memories matched <span class="font-mono text-ev-text">"${escapeHtml(query)}"</span>.</p>`;
+          el.recallResultsList.appendChild(empty);
+          return;
+        }
+
+        ranked.forEach(({ memory, score, via1Hop, hopReason }) => {
+          const effWarmth = computeEffectiveWarmth(memory);
+          const warmthPct = Math.min(100, Math.round(effWarmth * 100));
+          const ents = memory.entities || { places: [], times: [], contacts: [], keywords: [] };
+
+          const card = document.createElement('article');
+          card.className = 'rounded-xl bg-ev-surface border border-ev-border p-3.5 space-y-2.5 hover:border-ev-border/80 transition';
+
+          // Header meta row
+          const header = document.createElement('div');
+          header.className = 'flex items-center justify-between gap-2 text-[11px] font-mono text-ev-muted';
+          header.innerHTML = `
+            <div class="flex items-center gap-2 flex-wrap">
+              <span>${formatRelativeAge(memory.createdAt)}</span>
+              <span class="px-1.5 py-0.5 rounded bg-ev-bg border border-ev-border text-[10px]">${escapeHtml(memory.transcriptionTier)}</span>
+              ${via1Hop ? `<span class="px-1.5 py-0.5 rounded bg-ev-purple/15 text-ev-purple border border-ev-purple/30 text-[10px]">1-Hop: ${escapeHtml(hopReason)}</span>` : ''}
+            </div>
+            <div class="flex items-center gap-2" title="Graceful warmth score: ${effWarmth.toFixed(2)}">
+              <span class="w-12 h-1.5 rounded-full bg-ev-bg overflow-hidden">
+                <span class="block h-full rounded-full bg-ev-emerald" style="width:${warmthPct}%"></span>
+              </span>
+              <span>${effWarmth.toFixed(2)}</span>
+            </div>
+          `;
+          card.appendChild(header);
+
+          // Transcript text
+          const body = document.createElement('p');
+          body.className = 'text-sm text-ev-text leading-relaxed';
+          body.textContent = memory.transcript;
+          card.appendChild(body);
+
+          // Entity pills
+          const tagsRow = document.createElement('div');
+          tagsRow.className = 'flex flex-wrap gap-1.5';
+          (ents.places || []).forEach((p) => tagsRow.appendChild(makeTagPill(`📍 ${p}`, 'bg-ev-cyan/15 text-ev-cyan', () => openRecallDrawer(p, `Place: ${p}`))));
+          (ents.times || []).forEach((t) => tagsRow.appendChild(makeTagPill(`⏰ ${t}`, 'bg-ev-amber/15 text-ev-amber', () => openRecallDrawer(t, `Time: ${t}`))));
+          (ents.contacts || []).forEach((c) => tagsRow.appendChild(makeTagPill(`👤 ${c}`, 'bg-ev-amber/10 text-ev-amber', () => openRecallDrawer(c, `Contact: ${c}`))));
+          (ents.keywords || []).forEach((k) => tagsRow.appendChild(makeTagPill(`#${k}`, 'bg-ev-purple/15 text-ev-purple', () => openRecallDrawer(k, `Topic: #${k}`))));
+          if (tagsRow.childElementCount > 0) card.appendChild(tagsRow);
+
+          // Action Row: Audio Play, TTS Read-Aloud, Maps, Waze, .ics, WhatsApp, Boost/Verify
+          const actions = document.createElement('div');
+          actions.className = 'pt-2 border-t border-ev-border/70 flex flex-wrap items-center gap-1.5';
+
+          if (memory.audioBlob) {
+            const playBtn = makeActionBtn('▶ Play Audio', 'bg-ev-bg hover:bg-ev-surfaceHover text-ev-text border-ev-border', async () => {
+              stopActiveAudioPlayback();
+              state.activeAudioUrl = URL.createObjectURL(memory.audioBlob);
+              const audio = new Audio(state.activeAudioUrl);
+              state.activeAudioEl = audio;
+              audio.play().catch(() => showNotice('Unable to play audio clip.'));
+              await boostMemoryWarmth(memory.id);
+            });
+            actions.appendChild(playBtn);
+          }
+
+          actions.appendChild(makeActionBtn('🔊 Read Aloud', 'bg-ev-cyan/10 hover:bg-ev-cyan/20 text-ev-cyan border-ev-cyan/25', async () => {
+            speakMemoryTts(memory.transcript);
+            await boostMemoryWarmth(memory.id);
+          }));
+
+          if ((ents.places || []).length > 0) {
+            actions.appendChild(makeActionBtn('Maps', 'bg-ev-cyan/10 hover:bg-ev-cyan/20 text-ev-cyan border-ev-cyan/25', async () => {
+              await boostMemoryWarmth(memory.id);
+              openActionToast(memory);
+            }));
+          }
+
+          if ((ents.times || []).length > 0) {
+            actions.appendChild(makeActionBtn('.ics Alarm', 'bg-ev-amber/10 hover:bg-ev-amber/20 text-ev-amber border-ev-amber/25', async () => {
+              await boostMemoryWarmth(memory.id);
+              openActionToast(memory);
+            }));
+          }
+
+          actions.appendChild(makeActionBtn('WhatsApp', 'bg-ev-emerald/10 hover:bg-ev-emerald/20 text-ev-emerald border-ev-emerald/25', async () => {
+            await boostMemoryWarmth(memory.id);
+            openWhatsApp(memory.transcript);
+          }));
+
+          actions.appendChild(makeActionBtn('Verify / Edit Actions', 'ml-auto bg-ev-bg hover:bg-ev-surfaceHover text-ev-muted hover:text-ev-text border-ev-border', async () => {
+            await boostMemoryWarmth(memory.id);
+            el.recallDrawer.classList.add('hidden');
+            openActionToast(memory);
+          }));
+
+          card.appendChild(actions);
+          el.recallResultsList.appendChild(card);
+        });
+      }
+
+      function makeTagPill(label, cls, onClick) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `font-mono text-[10px] px-2 py-0.5 rounded-md ${cls} hover:opacity-85 transition`;
+        btn.textContent = label;
+        btn.addEventListener('click', onClick);
+        return btn;
+      }
+
+      function makeActionBtn(label, cls, onClick) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `px-2 py-1 rounded-lg text-[11px] font-medium border transition ${cls}`;
+        btn.textContent = label;
+        btn.addEventListener('click', onClick);
+        return btn;
+      }
+
+      function escapeHtml(str) {
+        return (str || '').replace(/[&<>"']/g, (ch) => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+      }
+
+      function startVoiceSearch() {
+        const SpeechCtor = getSpeechRecognitionCtor();
+        if (!SpeechCtor) {
+          showNotice('Voice search unavailable in this browser — type your query in the Ask box.');
+          el.askSearchInput.focus();
+          return;
+        }
+        if (state.isVoiceSearching) return;
+        state.isVoiceSearching = true;
+        el.askVoiceLabel.textContent = 'Listening...';
+        el.askVoiceBtn.classList.add('ring-2', 'ring-ev-cyan');
+
+        const rec = new SpeechCtor();
+        rec.continuous = false;
+        rec.interimResults = true;
+        rec.lang = navigator.language || 'en-US';
+        rec.onresult = (e) => {
+          const text = Array.from(e.results).map((r) => r[0].transcript).join(' ').trim();
+          el.askSearchInput.value = text;
+          if (e.results[0] && e.results[0].isFinal) {
+            openRecallDrawer(text, `Voice: "${text}"`);
+          }
+        };
+        rec.onend = () => {
+          state.isVoiceSearching = false;
+          el.askVoiceLabel.textContent = 'Ask';
+          el.askVoiceBtn.classList.remove('ring-2', 'ring-ev-cyan');
+          const q = el.askSearchInput.value.trim();
+          if (q && el.recallDrawer.classList.contains('hidden')) {
+            openRecallDrawer(q, `Voice: "${q}"`);
+          }
+        };
+        rec.onerror = () => {
+          state.isVoiceSearching = false;
+          el.askVoiceLabel.textContent = 'Ask';
+          el.askVoiceBtn.classList.remove('ring-2', 'ring-ev-cyan');
+          showNotice('Voice search ended without audio.');
+        };
+        rec.start();
+      }
+
+      /* ==========================================================================
+       * 9. INTERACTIVE HUB-CLUSTERED MEMORY WEB (<canvas> SPRING-REPULSION)
+       * ========================================================================== */
+      const graphEngine = {
+        nodes: [],
+        edges: [],
+        panX: 0,
+        panY: 0,
+        zoom: 1,
+        rafId: null,
+        isOpen: false,
+        draggingNode: null,
+        isPanning: false,
+        dragMoved: false,
+        lastPointer: { x: 0, y: 0 },
+        hoveredNode: null,
+
+        buildFromMemories(memories) {
+          const nodeMap = new Map();
+          const edges = [];
+
+          const ensureHub = (type, label, color) => {
+            const key = `${type}:${label.toLowerCase()}`;
+            if (!nodeMap.has(key)) {
+              const angle = Math.random() * Math.PI * 2;
+              const dist = 70 + Math.random() * 110;
+              nodeMap.set(key, {
+                id: key,
+                kind: 'hub',
+                hubType: type,
+                label,
+                color,
+                radius: 15,
+                x: Math.cos(angle) * dist,
+                y: Math.sin(angle) * dist,
+                vx: 0,
+                vy: 0,
+                degree: 0
+              });
+            }
+            return nodeMap.get(key);
+          };
+
+          memories.forEach((m, idx) => {
+            const memId = m.id;
+            const angle = (idx / Math.max(1, memories.length)) * Math.PI * 2;
+            const dist = 120 + Math.random() * 90;
+            const shortLabel = (m.transcript || '').slice(0, 26) + ((m.transcript || '').length > 26 ? '…' : '');
+            const memNode = {
+              id: memId,
+              kind: 'memory',
+              memory: m,
+              label: shortLabel,
+              color: '#34D399',
+              radius: 9,
+              x: Math.cos(angle) * dist,
+              y: Math.sin(angle) * dist,
+              vx: 0,
+              vy: 0,
+              degree: 0
+            };
+            nodeMap.set(memId, memNode);
+
+            const ents = m.entities || { places: [], times: [], contacts: [], keywords: [] };
+            const connectHub = (type, lbl, color) => {
+              const hub = ensureHub(type, lbl, color);
+              hub.degree++;
+              memNode.degree++;
+              edges.push({ source: memNode, target: hub, strength: 0.9 });
+            };
+
+            (ents.places || []).forEach((p) => connectHub('place', p, '#38BDF8'));
+            (ents.contacts || []).forEach((c) => connectHub('contact', c, '#FBBF24'));
+            (ents.keywords || []).slice(0, 3).forEach((k) => connectHub('topic', `#${k}`, '#A78BFA'));
+          });
+
+          // Also add 1-hop memory-to-memory semantic edges
+          const seenMemEdge = new Set();
+          memories.forEach((m) => {
+            (m.links || []).forEach((lnk) => {
+              const pairKey = [m.id, lnk.targetId].sort().join('--');
+              if (seenMemEdge.has(pairKey)) return;
+              seenMemEdge.add(pairKey);
+              const a = nodeMap.get(m.id);
+              const b = nodeMap.get(lnk.targetId);
+              if (a && b) edges.push({ source: a, target: b, strength: 0.35, dashed: true });
+            });
+          });
+
+          // Scale hub radii slightly by degree
+          for (const n of nodeMap.values()) {
+            if (n.kind === 'hub') n.radius = Math.min(24, 13 + n.degree * 2);
+          }
+
+          this.nodes = Array.from(nodeMap.values());
+          this.edges = edges;
+        },
+
+        stepPhysics() {
+          const nodes = this.nodes;
+          const edges = this.edges;
+          const repulsion = 2400;
+          const springLen = 78;
+          const springK = 0.032;
+          const gravity = 0.012;
+          const damping = 0.84;
+
+          for (let i = 0; i < nodes.length; i++) {
+            const a = nodes[i];
+            for (let j = i + 1; j < nodes.length; j++) {
+              const b = nodes[j];
+              const dx = b.x - a.x || 0.01;
+              const dy = b.y - a.y || 0.01;
+              const distSq = Math.max(120, dx * dx + dy * dy);
+              const force = repulsion / distSq;
+              const dist = Math.sqrt(distSq);
+              const fx = (dx / dist) * force;
+              const fy = (dy / dist) * force;
+              a.vx -= fx;
+              a.vy -= fy;
+              b.vx += fx;
+              b.vy += fy;
+            }
+          }
+
+          for (const edge of edges) {
+            const a = edge.source;
+            const b = edge.target;
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+            const targetLen = edge.dashed ? springLen * 1.4 : springLen;
+            const disp = (dist - targetLen) * springK * (edge.strength || 0.7);
+            const fx = (dx / dist) * disp;
+            const fy = (dy / dist) * disp;
+            a.vx += fx;
+            a.vy += fy;
+            b.vx -= fx;
+            b.vy -= fy;
+          }
+
+          for (const n of nodes) {
+            if (n === this.draggingNode) continue;
+            n.vx = (n.vx - n.x * gravity) * damping;
+            n.vy = (n.vy - n.y * gravity) * damping;
+            n.x += n.vx;
+            n.y += n.vy;
+          }
+        },
+
+        resizeCanvas() {
+          const canvas = el.brainCanvas;
+          const rect = canvas.parentElement.getBoundingClientRect();
+          const dpr = window.devicePixelRatio || 1;
+          canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+          canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+        },
+
+        screenToWorld(clientX, clientY) {
+          const rect = el.brainCanvas.getBoundingClientRect();
+          const cx = clientX - rect.left - rect.width / 2;
+          const cy = clientY - rect.top - rect.height / 2;
+          return {
+            x: (cx - this.panX) / this.zoom,
+            y: (cy - this.panY) / this.zoom
+          };
+        },
+
+        hitTest(worldX, worldY) {
+          for (let i = this.nodes.length - 1; i >= 0; i--) {
+            const n = this.nodes[i];
+            const dx = worldX - n.x;
+            const dy = worldY - n.y;
+            const hitR = n.radius + 7;
+            if (dx * dx + dy * dy <= hitR * hitR) return n;
+          }
+          return null;
+        },
+
+        draw() {
+          const canvas = el.brainCanvas;
+          const ctx = canvas.getContext('2d');
+          const dpr = window.devicePixelRatio || 1;
+          const w = canvas.width / dpr;
+          const h = canvas.height / dpr;
+
+          ctx.save();
+          ctx.scale(dpr, dpr);
+          ctx.fillStyle = '#0B0D10';
+          ctx.fillRect(0, 0, w, h);
+
+          // Subtle background grid
+          ctx.strokeStyle = 'rgba(35, 41, 54, 0.35)';
+          ctx.lineWidth = 1;
+          const gridStep = 48 * this.zoom;
+          if (gridStep > 14) {
+            const offsetX = ((w / 2 + this.panX) % gridStep + gridStep) % gridStep;
+            const offsetY = ((h / 2 + this.panY) % gridStep + gridStep) % gridStep;
+            ctx.beginPath();
+            for (let x = offsetX; x < w; x += gridStep) {
+              ctx.moveTo(x, 0);
+              ctx.lineTo(x, h);
+            }
+            for (let y = offsetY; y < h; y += gridStep) {
+              ctx.moveTo(0, y);
+              ctx.lineTo(w, y);
+            }
+            ctx.stroke();
+          }
+
+          if (!this.nodes.length) {
+            ctx.fillStyle = '#8B95A5';
+            ctx.font = '13px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('No memories yet — record a thought or click + Demo to populate your Memory Web.', w / 2, h / 2);
+            ctx.restore();
+            return;
+          }
+
+          ctx.translate(w / 2 + this.panX, h / 2 + this.panY);
+          ctx.scale(this.zoom, this.zoom);
+
+          // Draw edges
+          for (const edge of this.edges) {
+            ctx.beginPath();
+            if (edge.dashed) {
+              ctx.setLineDash([4, 4]);
+              ctx.strokeStyle = 'rgba(167, 139, 250, 0.25)';
+            } else {
+              ctx.setLineDash([]);
+              ctx.strokeStyle = 'rgba(139, 149, 165, 0.24)';
+            }
+            ctx.lineWidth = 1.2 / Math.sqrt(this.zoom);
+            ctx.moveTo(edge.source.x, edge.source.y);
+            ctx.lineTo(edge.target.x, edge.target.y);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+
+          // Draw nodes
+          for (const n of this.nodes) {
+            const isHovered = n === this.hoveredNode;
+
+            // Soft glow
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, n.radius + (isHovered ? 6 : 3), 0, Math.PI * 2);
+            ctx.fillStyle = n.color + (isHovered ? '44' : '1F');
+            ctx.fill();
+
+            // Node body
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, n.radius, 0, Math.PI * 2);
+            ctx.fillStyle = n.kind === 'hub' ? '#151921' : n.color;
+            ctx.fill();
+            ctx.lineWidth = n.kind === 'hub' ? 2.2 : 1.5;
+            ctx.strokeStyle = n.color;
+            ctx.stroke();
+
+            // Label
+            if (n.kind === 'hub' || isHovered || this.zoom >= 1.15) {
+              ctx.font = n.kind === 'hub' ? '600 11px Inter, sans-serif' : '10px JetBrains Mono, monospace';
+              ctx.textAlign = 'center';
+              ctx.fillStyle = n.kind === 'hub' ? '#F4F6F8' : '#CBD5E1';
+              ctx.fillText(n.label, n.x, n.y + n.radius + 13);
+            }
+          }
+
+          ctx.restore();
+        },
+
+        loop() {
+          if (!this.isOpen) return;
+          this.stepPhysics();
+          this.draw();
+          this.rafId = requestAnimationFrame(() => this.loop());
+        },
+
+        open(memories) {
+          this.isOpen = true;
+          this.panX = 0;
+          this.panY = 0;
+          this.zoom = 1;
+          this.buildFromMemories(memories);
+          el.graphModal.classList.remove('hidden');
+          this.resizeCanvas();
+          this.loop();
+        },
+
+        close() {
+          this.isOpen = false;
+          if (this.rafId) cancelAnimationFrame(this.rafId);
+          this.rafId = null;
+        }
+      };
+
+      /* ==========================================================================
+       * 10. UPGRADE QUEUED SIMULATION & SEED DEMO & SYNC JSON
+       * ========================================================================== */
+      async function handleUpgradeQueued() {
+        const queued = state.memories.filter((m) => m.transcriptionTier === 'queued');
+        if (!queued.length) return showNotice('No queued audio memories to upgrade.');
+
+        for (const mem of queued) {
+          // Allow audio playback while prompting in prototype mode
+          if (mem.audioBlob) {
+            stopActiveAudioPlayback();
+            state.activeAudioUrl = URL.createObjectURL(mem.audioBlob);
+            const audio = new Audio(state.activeAudioUrl);
+            state.activeAudioEl = audio;
+            audio.play().catch(() => {});
+          }
+
+          const hint = mem.transcript === '[Audio queued for transcription]' ? '' : mem.transcript;
+          const entered = window.prompt(
+            `Simulated Tier-2 Offline Whisper Upgrade (${formatRelativeAge(mem.createdAt)}):\nEnter verified transcript for this queued audio clip:`,
+            hint
+          );
+
+          stopActiveAudioPlayback();
+          if (entered === null) break; // User cancelled
+
+          const clean = entered.trim();
+          if (clean) {
+            mem.transcript = clean;
+            mem.transcriptionTier = 'upgraded';
+            mem.entities = extractEntities(clean);
+            await dbApi.put(mem);
+          }
+        }
+
+        await rebuildAllGraphLinks();
+        await refreshMemoriesFromDb();
+        showNotice('Queued memories upgraded & memory graph relinked.');
+      }
+
+      async function seedDemoMemories() {
+        const now = Date.now();
+        const day = 86400000;
+        const samples = [
+          {
+            transcript: 'Meet Sarah at Blue Bottle Coffee tomorrow at 10am to review the EchoVault launch deck.',
+            ageMs: 2 * 3600000,
+            tier: 'draft',
+            warmth: 1.0
+          },
+          {
+            transcript: 'Pick up hardware prototype adapters near Union Station on Friday at 4pm.',
+            ageMs: 1.5 * day,
+            tier: 'upgraded',
+            warmth: 1.0
+          },
+          {
+            transcript: 'Call Marcus about Q4 investor roadmap and Whisper WASM latency benchmarks.',
+            ageMs: 3 * day,
+            tier: 'draft',
+            warmth: 1.0
+          },
+          {
+            transcript: 'Ask Sarah if we should test offline Whisper tiny versus base model on iOS Safari.',
+            ageMs: 5 * day,
+            tier: 'upgraded',
+            warmth: 0.95
+          },
+          {
+            transcript: 'Stop by Blue Bottle Coffee before heading to SFO Airport tonight at 7pm.',
+            ageMs: 8 * day,
+            tier: 'draft',
+            warmth: 0.9
+          },
+          {
+            transcript: 'Draft idea: graceful warmth decay keeps old research notes quiet without deleting anything.',
+            ageMs: 14 * day,
+            tier: 'text',
+            warmth: 0.85
+          }
+        ];
+
+        const existingTexts = new Set(state.memories.map((m) => m.transcript));
+        const toInsert = [];
+        for (let i = 0; i < samples.length; i++) {
+          const s = samples[i];
+          if (existingTexts.has(s.transcript)) continue;
+          toInsert.push({
+            id: `demo_${now}_${i}`,
+            createdAt: now - s.ageMs,
+            lastRecalledAt: null,
+            audioBlob: null,
+            audioMimeType: null,
+            transcript: s.transcript,
+            transcriptionTier: s.tier,
+            entities: extractEntities(s.transcript),
+            links: [],
+            warmth: s.warmth,
+            syncState: 'local'
+          });
+        }
+
+        if (!toInsert.length) {
+          showNotice('Demo dataset is already loaded.');
+          return;
+        }
+
+        await dbApi.putMany(toInsert);
+        await rebuildAllGraphLinks();
+        await refreshMemoriesFromDb();
+        showNotice(`Seeded ${toInsert.length} demo memories. Try "Ask" or "Memory Web".`);
+      }
+
+      async function exportBrainIndexJson() {
+        const all = await dbApi.getAll();
+        const now = Date.now();
+        const payload = {
+          schema: 'echovault.brain_index.v2.1',
+          exportedAt: new Date(now).toISOString(),
+          totalMemories: all.length,
+          memories: all.map((m) => ({
+            id: m.id,
+            createdAt: m.createdAt,
+            lastRecalledAt: m.lastRecalledAt,
+            transcript: m.transcript,
+            transcriptionTier: m.transcriptionTier,
+            entities: m.entities,
+            links: m.links,
+            warmth: m.warmth,
+            effectiveWarmth: computeEffectiveWarmth(m, now),
+            hasAudio: Boolean(m.audioBlob),
+            audioMimeType: m.audioMimeType || null,
+            audioBytes: m.audioBlob ? m.audioBlob.size : 0,
+            syncState: 'synced'
+          }))
+        };
+
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'brain_index.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+        // Update local syncState badges to reflect exported snapshot
+        const marked = all.map((m) => ({ ...m, syncState: 'synced' }));
+        await dbApi.putMany(marked);
+        await refreshMemoriesFromDb();
+        showNotice(`Exported brain_index.json (${all.length} memories).`);
+      }
+
+      /* ==========================================================================
+       * 11. EVENT LISTENERS & INITIALIZATION
+       * ========================================================================== */
+      el.captureOrbBtn.addEventListener('click', () => {
+        if (state.isRecording) stopRecording();
+        else startRecording();
+      });
+
+      el.tierToggleBtn.addEventListener('click', () => {
+        state.captureMode = state.captureMode === 'draft' ? 'queued' : 'draft';
+        if (state.captureMode === 'queued') {
+          el.tierToggleLabel.textContent = 'Queue Offline STT';
+          el.tierToggleDot.className = 'w-1.5 h-1.5 rounded-full bg-ev-amber';
+        } else {
+          el.tierToggleLabel.textContent = 'Instant Draft';
+          el.tierToggleDot.className = 'w-1.5 h-1.5 rounded-full bg-ev-cyan';
+        }
+      });
+
+      el.upgradeQueuedBtn.addEventListener('click', handleUpgradeQueued);
+      el.seedDemoBtn.addEventListener('click', seedDemoMemories);
+      el.syncJsonBtn.addEventListener('click', exportBrainIndexJson);
+
+      el.quickTextForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const text = el.quickTextInput.value.trim();
+        if (!text) return;
+        el.quickTextInput.value = '';
+        await commitCapturedMemory({
+          audioBlob: null,
+          audioMimeType: null,
+          transcript: text,
+          isAudioCapture: false
+        });
+      });
+
+      // Toast actions
+      el.closeToastBtn.addEventListener('click', () => el.actionToast.classList.add('hidden'));
+      el.toastMapsBtn.addEventListener('click', async () => {
+        await persistToastEdits();
+        openGoogleMaps(el.toastPlaceInput.value);
+      });
+      el.toastWazeBtn.addEventListener('click', async () => {
+        await persistToastEdits();
+        openWaze(el.toastPlaceInput.value);
+      });
+      el.toastIcsBtn.addEventListener('click', async () => {
+        await persistToastEdits();
+        downloadIcsReminder(
+          el.toastTimeInput.value,
+          el.toastAlarmTitleInput.value || 'EchoVault Reminder',
+          el.toastTranscriptPreview.textContent
+        );
+      });
+      el.toastWhatsappBtn.addEventListener('click', () => {
+        openWhatsApp(el.toastTranscriptPreview.textContent);
+      });
+
+      // Bottom "Ask" dock & Recall drawer
+      el.askVoiceBtn.addEventListener('click', startVoiceSearch);
+      el.recallSpeakBtn.addEventListener('click', startVoiceSearch);
+      el.openRecallAllBtn.addEventListener('click', () => openRecallDrawer(el.askSearchInput.value.trim()));
+      el.askSearchInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          openRecallDrawer(el.askSearchInput.value.trim());
+        }
+      });
+      el.closeRecallBtn.addEventListener('click', () => {
+        stopActiveAudioPlayback();
+        el.recallDrawer.classList.add('hidden');
+      });
+      el.recallDrawer.addEventListener('click', (e) => {
+        if (e.target === el.recallDrawer) {
+          stopActiveAudioPlayback();
+          el.recallDrawer.classList.add('hidden');
+        }
+      });
+      el.drawerSearchInput.addEventListener('input', () => {
+        el.recallFilterChip.classList.add('hidden');
+        renderRecallResults();
+      });
+      el.clearRecallFilterBtn.addEventListener('click', () => {
+        el.drawerSearchInput.value = '';
+        el.askSearchInput.value = '';
+        el.recallFilterChip.classList.add('hidden');
+        renderRecallResults();
+      });
+
+      // Memory Web Graph Modal & Canvas Interactions
+      el.openGraphBtn.addEventListener('click', () => graphEngine.open(state.memories));
+      el.closeGraphBtn.addEventListener('click', () => {
+        graphEngine.close();
+        el.graphModal.classList.add('hidden');
+      });
+      el.graphZoomInBtn.addEventListener('click', () => {
+        graphEngine.zoom = Math.min(2.8, graphEngine.zoom * 1.2);
+      });
+      el.graphZoomOutBtn.addEventListener('click', () => {
+        graphEngine.zoom = Math.max(0.35, graphEngine.zoom / 1.2);
+      });
+      el.graphResetViewBtn.addEventListener('click', () => {
+        graphEngine.panX = 0;
+        graphEngine.panY = 0;
+        graphEngine.zoom = 1;
+      });
+      window.addEventListener('resize', () => {
+        if (graphEngine.isOpen) graphEngine.resizeCanvas();
+      });
+
+      el.brainCanvas.addEventListener('pointerdown', (e) => {
+        const world = graphEngine.screenToWorld(e.clientX, e.clientY);
+        const hit = graphEngine.hitTest(world.x, world.y);
+        graphEngine.dragMoved = false;
+        graphEngine.lastPointer = { x: e.clientX, y: e.clientY };
+        if (hit) {
+          graphEngine.draggingNode = hit;
+        } else {
+          graphEngine.isPanning = true;
+        }
+        el.brainCanvas.setPointerCapture(e.pointerId);
+      });
+
+      el.brainCanvas.addEventListener('pointermove', (e) => {
+        const dx = e.clientX - graphEngine.lastPointer.x;
+        const dy = e.clientY - graphEngine.lastPointer.y;
+        if (Math.abs(dx) > 2 || Math.abs(dy) > 2) graphEngine.dragMoved = true;
+        graphEngine.lastPointer = { x: e.clientX, y: e.clientY };
+
+        const world = graphEngine.screenToWorld(e.clientX, e.clientY);
+        if (graphEngine.draggingNode) {
+          graphEngine.draggingNode.x = world.x;
+          graphEngine.draggingNode.y = world.y;
+          graphEngine.draggingNode.vx = 0;
+          graphEngine.draggingNode.vy = 0;
+          return;
+        }
+        if (graphEngine.isPanning) {
+          graphEngine.panX += dx;
+          graphEngine.panY += dy;
+          return;
+        }
+
+        const hover = graphEngine.hitTest(world.x, world.y);
+        graphEngine.hoveredNode = hover;
+        if (hover) {
+          el.brainCanvas.style.cursor = 'pointer';
+          el.graphHoverBadge.textContent = hover.kind === 'hub'
+            ? `${hover.hubType.toUpperCase()}: ${hover.label} (${hover.degree} linked)`
+            : `MEMORY: ${hover.memory.transcript.slice(0, 55)}…`;
+          el.graphHoverBadge.classList.remove('hidden');
+        } else {
+          el.brainCanvas.style.cursor = 'grab';
+          el.graphHoverBadge.classList.add('hidden');
+        }
+      });
+
+      el.brainCanvas.addEventListener('pointerup', (e) => {
+        const clickedNode = !graphEngine.dragMoved ? graphEngine.draggingNode : null;
+        graphEngine.draggingNode = null;
+        graphEngine.isPanning = false;
+        try { el.brainCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
+
+        if (clickedNode) {
+          graphEngine.close();
+          el.graphModal.classList.add('hidden');
+          if (clickedNode.kind === 'hub') {
+            const q = clickedNode.label.replace(/^#/, '');
+            openRecallDrawer(q, `${clickedNode.hubType}: ${clickedNode.label}`);
+          } else if (clickedNode.kind === 'memory') {
+            const q = clickedNode.memory.transcript.split(/\s+/).slice(0, 4).join(' ');
+            openRecallDrawer(q, 'Selected Memory');
+          }
+        }
+      });
+
+      el.brainCanvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.1 : 0.91;
+        graphEngine.zoom = Math.max(0.35, Math.min(2.8, graphEngine.zoom * factor));
+      }, { passive: false });
+
+      // Keyboard Escape to close modals
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          if (graphEngine.isOpen) {
+            graphEngine.close();
+            el.graphModal.classList.add('hidden');
+          } else if (!el.recallDrawer.classList.contains('hidden')) {
+            stopActiveAudioPlayback();
+            el.recallDrawer.classList.add('hidden');
+          } else if (!el.actionToast.classList.contains('hidden')) {
+            el.actionToast.classList.add('hidden');
+          }
+        }
+      });
+
+      // Boot
+      (async () => {
+        try {
+          await dbApi.init();
+          await refreshMemoriesFromDb();
+        } catch (err) {
+          console.error('IndexedDB init failed:', err);
+          showNotice('IndexedDB initialization failed in this browser context.');
+        }
+      })();
+    })();
+  </script>
+</body>
+</html>

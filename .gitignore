@@ -1,0 +1,17 @@
+# macOS
+.DS_Store
+
+# Dependencies & Build (for Step 1 Vite PWA)
+node_modules/
+dist/
+.vite/
+
+# Environment & Local Secrets
+.env
+.env.local
+.env.*.local
+
+# Editor & Logs
+*.log
+.vscode/
+.idea/
