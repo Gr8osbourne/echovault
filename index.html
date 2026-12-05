@@ -154,6 +154,18 @@
           <option value="en-US">EN (en-US)</option>
         </select>
 
+        <!-- Whisper (offline speech-to-text) model size -->
+        <select
+          id="whisperModelSelect"
+          title="Whisper model used to transcribe recordings on this device. Bigger = more accurate (esp. Malay), but a larger one-time download and slower."
+          aria-label="Whisper model"
+          class="px-2 py-1.5 rounded-lg text-xs font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-muted hover:text-ev-text focus:outline-none focus:border-ev-amber/60 transition"
+        >
+          <option value="onnx-community/whisper-tiny">Whisper tiny</option>
+          <option value="onnx-community/whisper-base">Whisper base</option>
+          <option value="onnx-community/whisper-small">Whisper small</option>
+        </select>
+
         <!-- Tier 2 Capture Mode Toggle -->
         <button
           id="tierToggleBtn"
@@ -171,7 +183,7 @@
           type="button"
           class="hidden items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-ev-amber/10 hover:bg-ev-amber/20 border border-ev-amber/30 text-ev-amber transition"
         >
-          <span>Upgrade Queued</span>
+          <span id="upgradeQueuedLabel">Upgrade Queued</span>
           <span id="queuedCountBadge" class="font-mono text-[11px] px-1 rounded bg-ev-amber/20">0</span>
         </button>
 
@@ -182,6 +194,19 @@
           class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-muted hover:text-ev-text transition"
         >
           + Demo
+        </button>
+
+        <!-- Notes: Timeline (by capture day) + Agenda (by event time) -->
+        <button
+          id="openNotesBtn"
+          type="button"
+          class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-cyan hover:border-ev-cyan/50 transition"
+        >
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="4" width="18" height="18" rx="2" />
+            <path d="M16 2v4M8 2v4M3 10h18" />
+          </svg>
+          <span>Notes</span>
         </button>
 
         <!-- Brain Graph Web -->
@@ -447,6 +472,27 @@
 
       <!-- Ranked Memory Cards List -->
       <div id="recallResultsList" class="flex-1 overflow-y-auto p-4 space-y-3 select-text">
+        <!-- Populated dynamically -->
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 5b. NOTES DRAWER: TIMELINE + AGENDA ==================== -->
+  <div id="notesDrawer" class="hidden fixed inset-0 z-40 flex flex-col justify-end sm:justify-center sm:items-center bg-black/70 backdrop-blur-sm">
+    <div class="w-full sm:max-w-2xl h-[88dvh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-ev-bg border border-ev-border shadow-2xl drawer-enter overflow-hidden">
+      <div class="shrink-0 px-4 py-3 border-b border-ev-border bg-ev-surface/80 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-1 p-1 rounded-xl bg-ev-bg border border-ev-border" role="tablist">
+          <button id="notesTabTimeline" type="button" role="tab" class="notes-tab px-3 py-1.5 rounded-lg text-xs font-medium transition">Timeline</button>
+          <button id="notesTabAgenda" type="button" role="tab" class="notes-tab px-3 py-1.5 rounded-lg text-xs font-medium transition">Agenda</button>
+        </div>
+        <button id="closeNotesBtn" type="button" class="p-1.5 rounded-lg text-ev-muted hover:text-ev-text hover:bg-ev-surfaceHover transition" aria-label="Close notes">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <p id="notesSubtitle" class="shrink-0 px-4 py-2 text-[11px] text-ev-muted border-b border-ev-border/60"></p>
+      <div id="notesList" class="flex-1 overflow-y-auto px-4 pb-6 select-text">
         <!-- Populated dynamically -->
       </div>
     </div>
@@ -938,8 +984,8 @@
         return t.replace(/\s+/g, ' ').trim();
       }
 
-      function parseNaturalTimeToDate(timeText) {
-        const now = new Date();
+      function parseNaturalTimeToDate(timeText, refDate) {
+        const now = refDate ? new Date(refDate) : new Date();
         const target = new Date(now.getTime());
         const txt = normalizeMalayTime((timeText || '').toLowerCase().trim());
 
@@ -1067,6 +1113,9 @@
         speechSessionFinals: '', // finals committed by earlier recognition sessions (after auto-restart)
         speechEndPromise: null,
         speechOnlyCapture: false,
+        notesTab: 'timeline', // 'timeline' | 'agenda'
+        whisperModel: 'onnx-community/whisper-base',
+        whisperBusy: false,
         speechPulseTimeout: null,
         mediaRecorder: null,
         mediaStream: null,
@@ -1091,6 +1140,15 @@
       const el = {
         memoryCountBadge: document.getElementById('memoryCountBadge'),
         speechLangSelect: document.getElementById('speechLangSelect'),
+        whisperModelSelect: document.getElementById('whisperModelSelect'),
+        upgradeQueuedLabel: document.getElementById('upgradeQueuedLabel'),
+        openNotesBtn: document.getElementById('openNotesBtn'),
+        notesDrawer: document.getElementById('notesDrawer'),
+        notesTabTimeline: document.getElementById('notesTabTimeline'),
+        notesTabAgenda: document.getElementById('notesTabAgenda'),
+        notesSubtitle: document.getElementById('notesSubtitle'),
+        notesList: document.getElementById('notesList'),
+        closeNotesBtn: document.getElementById('closeNotesBtn'),
         tierToggleBtn: document.getElementById('tierToggleBtn'),
         tierToggleDot: document.getElementById('tierToggleDot'),
         tierToggleLabel: document.getElementById('tierToggleLabel'),
@@ -1167,6 +1225,8 @@
         state.memories = await dbApi.getAll();
         const total = state.memories.length;
         el.memoryCountBadge.textContent = `${total} ${total === 1 ? 'memory' : 'memories'}`;
+
+        if (el.notesDrawer && !el.notesDrawer.classList.contains('hidden')) renderNotes();
 
         const queuedCount = state.memories.filter((m) => m.transcriptionTier === 'queued').length;
         if (queuedCount > 0) {
@@ -1675,6 +1735,222 @@
         window.speechSynthesis.speak(utter);
       }
 
+      function buildMemoryCard(memory, { via1Hop = false, hopReason = '', headerPrefix = '' } = {}) {
+        const effWarmth = computeEffectiveWarmth(memory);
+        const warmthPct = Math.min(100, Math.round(effWarmth * 100));
+        const ents = memory.entities || { places: [], times: [], contacts: [], keywords: [] };
+
+        const card = document.createElement('article');
+        card.className = 'rounded-xl bg-ev-surface border border-ev-border p-3.5 space-y-2.5 hover:border-ev-border/80 transition';
+
+        // Header meta row
+        const header = document.createElement('div');
+        header.className = 'flex items-center justify-between gap-2 text-[11px] font-mono text-ev-muted';
+        header.innerHTML = `
+          <div class="flex items-center gap-2 flex-wrap">
+            ${headerPrefix ? `<span class="text-ev-text">${escapeHtml(headerPrefix)}</span>` : ''}
+            <span>${formatRelativeAge(memory.createdAt)}</span>
+            <span class="px-1.5 py-0.5 rounded bg-ev-bg border border-ev-border text-[10px]">${escapeHtml(memory.transcribedBy ? `${memory.transcriptionTier} · ${memory.transcribedBy}` : memory.transcriptionTier)}</span>
+            ${via1Hop ? `<span class="px-1.5 py-0.5 rounded bg-ev-purple/15 text-ev-purple border border-ev-purple/30 text-[10px]">1-Hop: ${escapeHtml(hopReason)}</span>` : ''}
+          </div>
+          <div class="flex items-center gap-2" title="Graceful warmth score: ${effWarmth.toFixed(2)}">
+            <span class="w-12 h-1.5 rounded-full bg-ev-bg overflow-hidden">
+              <span class="block h-full rounded-full bg-ev-emerald" style="width:${warmthPct}%"></span>
+            </span>
+            <span>${effWarmth.toFixed(2)}</span>
+          </div>
+        `;
+        card.appendChild(header);
+
+        // Transcript text
+        const body = document.createElement('p');
+        body.className = 'text-sm text-ev-text leading-relaxed';
+        body.textContent = memory.transcript;
+        card.appendChild(body);
+
+        // Entity pills
+        const tagsRow = document.createElement('div');
+        tagsRow.className = 'flex flex-wrap gap-1.5';
+        (ents.places || []).forEach((p) => tagsRow.appendChild(makeTagPill(`📍 ${p}`, 'bg-ev-cyan/15 text-ev-cyan', () => openRecallDrawer(p, `Place: ${p}`))));
+        (ents.times || []).forEach((t) => tagsRow.appendChild(makeTagPill(`⏰ ${t}`, 'bg-ev-amber/15 text-ev-amber', () => openRecallDrawer(t, `Time: ${t}`))));
+        (ents.contacts || []).forEach((c) => tagsRow.appendChild(makeTagPill(`👤 ${c}`, 'bg-ev-amber/10 text-ev-amber', () => openRecallDrawer(c, `Contact: ${c}`))));
+        (ents.keywords || []).forEach((k) => tagsRow.appendChild(makeTagPill(`#${k}`, 'bg-ev-purple/15 text-ev-purple', () => openRecallDrawer(k, `Topic: #${k}`))));
+        if (tagsRow.childElementCount > 0) card.appendChild(tagsRow);
+
+        // Action Row: Audio Play, TTS Read-Aloud, Maps, Waze, .ics, WhatsApp, Boost/Verify
+        const actions = document.createElement('div');
+        actions.className = 'pt-2 border-t border-ev-border/70 flex flex-wrap items-center gap-1.5';
+
+        if (memory.audioBlob) {
+          const playBtn = makeActionBtn('▶ Play Audio', 'bg-ev-bg hover:bg-ev-surfaceHover text-ev-text border-ev-border', async () => {
+            stopActiveAudioPlayback();
+            state.activeAudioUrl = URL.createObjectURL(memory.audioBlob);
+            const audio = new Audio(state.activeAudioUrl);
+            state.activeAudioEl = audio;
+            audio.play().catch(() => showNotice('Unable to play audio clip.'));
+            await boostMemoryWarmth(memory.id);
+          });
+          actions.appendChild(playBtn);
+        }
+
+        if (memory.audioBlob) {
+          actions.appendChild(makeActionBtn(memory.transcriptionTier === 'queued' ? '✨ Transcribe' : '✨ Re-transcribe', 'bg-ev-amber/10 hover:bg-ev-amber/20 text-ev-amber border-ev-amber/25', async () => {
+            await runWhisperOn([memory]);
+          }));
+        }
+
+        actions.appendChild(makeActionBtn('🔊 Read Aloud', 'bg-ev-cyan/10 hover:bg-ev-cyan/20 text-ev-cyan border-ev-cyan/25', async () => {
+          speakMemoryTts(memory.transcript);
+          await boostMemoryWarmth(memory.id);
+        }));
+
+        if ((ents.places || []).length > 0) {
+          actions.appendChild(makeActionBtn('Maps', 'bg-ev-cyan/10 hover:bg-ev-cyan/20 text-ev-cyan border-ev-cyan/25', async () => {
+            await boostMemoryWarmth(memory.id);
+            openActionToast(memory);
+          }));
+        }
+
+        if ((ents.times || []).length > 0) {
+          actions.appendChild(makeActionBtn('.ics Alarm', 'bg-ev-amber/10 hover:bg-ev-amber/20 text-ev-amber border-ev-amber/25', async () => {
+            await boostMemoryWarmth(memory.id);
+            openActionToast(memory);
+          }));
+        }
+
+        actions.appendChild(makeActionBtn('WhatsApp', 'bg-ev-emerald/10 hover:bg-ev-emerald/20 text-ev-emerald border-ev-emerald/25', async () => {
+          await boostMemoryWarmth(memory.id);
+          openWhatsApp(memory.transcript);
+        }));
+
+        actions.appendChild(makeActionBtn('Verify / Edit Actions', 'ml-auto bg-ev-bg hover:bg-ev-surfaceHover text-ev-muted hover:text-ev-text border-ev-border', async () => {
+          await boostMemoryWarmth(memory.id);
+          el.recallDrawer.classList.add('hidden');
+          openActionToast(memory);
+        }));
+
+        card.appendChild(actions);
+        return card;
+      }
+
+      /* ---------- Notes drawer: Timeline (when said) + Agenda (when it happens) ---------- */
+
+      function startOfDay(d) {
+        const x = new Date(d);
+        x.setHours(0, 0, 0, 0);
+        return x;
+      }
+
+      function dayHeading(date) {
+        const diff = Math.round((startOfDay(date) - startOfDay(new Date())) / 86400000);
+        if (diff === 0) return 'Today';
+        if (diff === -1) return 'Yesterday';
+        if (diff === 1) return 'Tomorrow';
+        const opts = { weekday: 'short', day: 'numeric', month: 'short' };
+        if (new Date(date).getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+        return new Date(date).toLocaleDateString('en-MY', opts);
+      }
+
+      function clockLabel(date) {
+        return new Date(date).toLocaleTimeString('en-MY', { hour: 'numeric', minute: '2-digit' });
+      }
+
+      // When a note's first time phrase points to, resolved against the day the note was captured.
+      function memoryEventDate(memory) {
+        const t = ((memory.entities || {}).times || [])[0];
+        if (!t) return null;
+        const d = parseNaturalTimeToDate(t, memory.createdAt || Date.now());
+        return isNaN(d.getTime()) ? null : d;
+      }
+
+      function appendDayGroup(heading, count, cards, { muted = false } = {}) {
+        const section = document.createElement('section');
+        section.className = 'pt-4 space-y-2.5';
+        const h = document.createElement('h3');
+        h.className = `sticky top-0 z-10 -mx-4 px-4 py-1.5 bg-ev-bg/95 backdrop-blur text-xs font-semibold flex items-center justify-between ${muted ? 'text-ev-muted' : 'text-ev-text'}`;
+        h.innerHTML = `<span>${escapeHtml(heading)}</span><span class="font-mono text-[10px] text-ev-muted">${count}</span>`;
+        section.appendChild(h);
+        cards.forEach((c) => section.appendChild(c));
+        el.notesList.appendChild(section);
+      }
+
+      function groupByDay(items, getDate) {
+        const groups = new Map();
+        items.forEach((item) => {
+          const key = startOfDay(getDate(item)).getTime();
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(item);
+        });
+        return groups;
+      }
+
+      function renderNotesEmpty(html) {
+        const empty = document.createElement('div');
+        empty.className = 'py-12 text-center text-sm text-ev-muted space-y-2';
+        empty.innerHTML = html;
+        el.notesList.appendChild(empty);
+      }
+
+      function renderTimeline() {
+        el.notesSubtitle.textContent = 'Every note, grouped by the day you captured it. Newest first.';
+        const items = [...state.memories].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        if (!items.length) {
+          renderNotesEmpty('<p>No notes yet.</p><p class="text-xs">Tap the orb to capture a thought.</p>');
+          return;
+        }
+        groupByDay(items, (m) => m.createdAt || 0).forEach((mems, key) => {
+          appendDayGroup(dayHeading(key), mems.length, mems.map((m) => buildMemoryCard(m, { headerPrefix: clockLabel(m.createdAt) })));
+        });
+      }
+
+      function renderAgenda() {
+        el.notesSubtitle.textContent = 'Notes that mention a time, ordered by when it happens. Edit a time via Verify / Edit Actions.';
+        const dated = state.memories
+          .map((m) => ({ memory: m, when: memoryEventDate(m) }))
+          .filter((x) => x.when);
+        if (!dated.length) {
+          renderNotesEmpty('<p>Nothing scheduled.</p><p class="text-xs">Mention a time, e.g. <span class="font-mono text-ev-text">"esok pukul 3 petang jumpa Ali"</span>.</p>');
+          return;
+        }
+        const todayStart = startOfDay(new Date()).getTime();
+        const upcoming = dated.filter((x) => x.when.getTime() >= todayStart).sort((a, b) => a.when - b.when);
+        const past = dated.filter((x) => x.when.getTime() < todayStart).sort((a, b) => b.when - a.when);
+
+        const card = (x) => buildMemoryCard(x.memory, { headerPrefix: `⏰ ${clockLabel(x.when)}` });
+        if (!upcoming.length) renderNotesEmpty('<p class="text-xs">Nothing coming up.</p>');
+        groupByDay(upcoming, (x) => x.when).forEach((xs, key) => appendDayGroup(dayHeading(key), xs.length, xs.map(card)));
+
+        if (past.length) {
+          const divider = document.createElement('div');
+          divider.className = 'pt-6 pb-1 text-[10px] font-mono uppercase tracking-wider text-ev-muted/70';
+          divider.textContent = 'Past';
+          el.notesList.appendChild(divider);
+          groupByDay(past, (x) => x.when).forEach((xs, key) => appendDayGroup(dayHeading(key), xs.length, xs.map(card), { muted: true }));
+        }
+      }
+
+      function renderNotes() {
+        const isTimeline = state.notesTab === 'timeline';
+        [[el.notesTabTimeline, isTimeline], [el.notesTabAgenda, !isTimeline]].forEach(([btn, active]) => {
+          btn.setAttribute('aria-selected', String(active));
+          btn.classList.toggle('bg-ev-cyan/15', active);
+          btn.classList.toggle('text-ev-cyan', active);
+          btn.classList.toggle('text-ev-muted', !active);
+        });
+        const scrollTop = el.notesList.scrollTop;
+        el.notesList.innerHTML = '';
+        if (isTimeline) renderTimeline();
+        else renderAgenda();
+        el.notesList.scrollTop = scrollTop;
+      }
+
+      function openNotesDrawer(tab) {
+        if (tab) state.notesTab = tab;
+        el.notesDrawer.classList.remove('hidden');
+        el.notesList.scrollTop = 0;
+        renderNotes();
+      }
+
       function openRecallDrawer(query = '', filterLabel = '') {
         state.recallQuery = query;
         state.recallFilterTag = filterLabel;
@@ -1708,95 +1984,8 @@
           return;
         }
 
-        ranked.forEach(({ memory, score, via1Hop, hopReason }) => {
-          const effWarmth = computeEffectiveWarmth(memory);
-          const warmthPct = Math.min(100, Math.round(effWarmth * 100));
-          const ents = memory.entities || { places: [], times: [], contacts: [], keywords: [] };
-
-          const card = document.createElement('article');
-          card.className = 'rounded-xl bg-ev-surface border border-ev-border p-3.5 space-y-2.5 hover:border-ev-border/80 transition';
-
-          // Header meta row
-          const header = document.createElement('div');
-          header.className = 'flex items-center justify-between gap-2 text-[11px] font-mono text-ev-muted';
-          header.innerHTML = `
-            <div class="flex items-center gap-2 flex-wrap">
-              <span>${formatRelativeAge(memory.createdAt)}</span>
-              <span class="px-1.5 py-0.5 rounded bg-ev-bg border border-ev-border text-[10px]">${escapeHtml(memory.transcriptionTier)}</span>
-              ${via1Hop ? `<span class="px-1.5 py-0.5 rounded bg-ev-purple/15 text-ev-purple border border-ev-purple/30 text-[10px]">1-Hop: ${escapeHtml(hopReason)}</span>` : ''}
-            </div>
-            <div class="flex items-center gap-2" title="Graceful warmth score: ${effWarmth.toFixed(2)}">
-              <span class="w-12 h-1.5 rounded-full bg-ev-bg overflow-hidden">
-                <span class="block h-full rounded-full bg-ev-emerald" style="width:${warmthPct}%"></span>
-              </span>
-              <span>${effWarmth.toFixed(2)}</span>
-            </div>
-          `;
-          card.appendChild(header);
-
-          // Transcript text
-          const body = document.createElement('p');
-          body.className = 'text-sm text-ev-text leading-relaxed';
-          body.textContent = memory.transcript;
-          card.appendChild(body);
-
-          // Entity pills
-          const tagsRow = document.createElement('div');
-          tagsRow.className = 'flex flex-wrap gap-1.5';
-          (ents.places || []).forEach((p) => tagsRow.appendChild(makeTagPill(`📍 ${p}`, 'bg-ev-cyan/15 text-ev-cyan', () => openRecallDrawer(p, `Place: ${p}`))));
-          (ents.times || []).forEach((t) => tagsRow.appendChild(makeTagPill(`⏰ ${t}`, 'bg-ev-amber/15 text-ev-amber', () => openRecallDrawer(t, `Time: ${t}`))));
-          (ents.contacts || []).forEach((c) => tagsRow.appendChild(makeTagPill(`👤 ${c}`, 'bg-ev-amber/10 text-ev-amber', () => openRecallDrawer(c, `Contact: ${c}`))));
-          (ents.keywords || []).forEach((k) => tagsRow.appendChild(makeTagPill(`#${k}`, 'bg-ev-purple/15 text-ev-purple', () => openRecallDrawer(k, `Topic: #${k}`))));
-          if (tagsRow.childElementCount > 0) card.appendChild(tagsRow);
-
-          // Action Row: Audio Play, TTS Read-Aloud, Maps, Waze, .ics, WhatsApp, Boost/Verify
-          const actions = document.createElement('div');
-          actions.className = 'pt-2 border-t border-ev-border/70 flex flex-wrap items-center gap-1.5';
-
-          if (memory.audioBlob) {
-            const playBtn = makeActionBtn('▶ Play Audio', 'bg-ev-bg hover:bg-ev-surfaceHover text-ev-text border-ev-border', async () => {
-              stopActiveAudioPlayback();
-              state.activeAudioUrl = URL.createObjectURL(memory.audioBlob);
-              const audio = new Audio(state.activeAudioUrl);
-              state.activeAudioEl = audio;
-              audio.play().catch(() => showNotice('Unable to play audio clip.'));
-              await boostMemoryWarmth(memory.id);
-            });
-            actions.appendChild(playBtn);
-          }
-
-          actions.appendChild(makeActionBtn('🔊 Read Aloud', 'bg-ev-cyan/10 hover:bg-ev-cyan/20 text-ev-cyan border-ev-cyan/25', async () => {
-            speakMemoryTts(memory.transcript);
-            await boostMemoryWarmth(memory.id);
-          }));
-
-          if ((ents.places || []).length > 0) {
-            actions.appendChild(makeActionBtn('Maps', 'bg-ev-cyan/10 hover:bg-ev-cyan/20 text-ev-cyan border-ev-cyan/25', async () => {
-              await boostMemoryWarmth(memory.id);
-              openActionToast(memory);
-            }));
-          }
-
-          if ((ents.times || []).length > 0) {
-            actions.appendChild(makeActionBtn('.ics Alarm', 'bg-ev-amber/10 hover:bg-ev-amber/20 text-ev-amber border-ev-amber/25', async () => {
-              await boostMemoryWarmth(memory.id);
-              openActionToast(memory);
-            }));
-          }
-
-          actions.appendChild(makeActionBtn('WhatsApp', 'bg-ev-emerald/10 hover:bg-ev-emerald/20 text-ev-emerald border-ev-emerald/25', async () => {
-            await boostMemoryWarmth(memory.id);
-            openWhatsApp(memory.transcript);
-          }));
-
-          actions.appendChild(makeActionBtn('Verify / Edit Actions', 'ml-auto bg-ev-bg hover:bg-ev-surfaceHover text-ev-muted hover:text-ev-text border-ev-border', async () => {
-            await boostMemoryWarmth(memory.id);
-            el.recallDrawer.classList.add('hidden');
-            openActionToast(memory);
-          }));
-
-          card.appendChild(actions);
-          el.recallResultsList.appendChild(card);
+        ranked.forEach(({ memory, via1Hop, hopReason }) => {
+          el.recallResultsList.appendChild(buildMemoryCard(memory, { via1Hop, hopReason }));
         });
       }
 
@@ -2163,7 +2352,215 @@
       /* ==========================================================================
        * 10. UPGRADE QUEUED SIMULATION & SEED DEMO & SYNC JSON
        * ========================================================================== */
+      /* ==========================================================================
+       * TIER 2: ON-DEVICE WHISPER (Transformers.js in a Web Worker)
+       * The model is downloaded once from Hugging Face and cached by the browser
+       * (Cache Storage); audio never leaves the device.
+       * ========================================================================== */
+
+      const TRANSFORMERS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js';
+      const WHISPER_MODEL_KEY = 'echovault.whisperModel';
+      const WHISPER_MODELS = ['onnx-community/whisper-tiny', 'onnx-community/whisper-base', 'onnx-community/whisper-small'];
+
+      const WHISPER_WORKER_SRC = `
+        import { pipeline, env } from '${TRANSFORMERS_URL}';
+        env.allowLocalModels = false;
+        let asr = null;
+        let loadedModel = null;
+
+        async function load(model) {
+          if (asr && loadedModel === model) return;
+          if (asr && asr.dispose) { try { await asr.dispose(); } catch (_) {} }
+          asr = null;
+          const progress_callback = (p) => {
+            if (p.status === 'progress_total') self.postMessage({ type: 'progress', progress: p.progress, loaded: p.loaded, total: p.total });
+          };
+          // WebGPU is much faster where available; fall back to WASM (CPU) otherwise.
+          if (self.navigator && self.navigator.gpu) {
+            try {
+              asr = await pipeline('automatic-speech-recognition', model, {
+                device: 'webgpu', dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' }, progress_callback
+              });
+            } catch (_) { asr = null; }
+          }
+          if (!asr) {
+            asr = await pipeline('automatic-speech-recognition', model, { device: 'wasm', dtype: 'q8', progress_callback });
+          }
+          loadedModel = model;
+          self.postMessage({ type: 'ready', model });
+        }
+
+        self.onmessage = async ({ data }) => {
+          if (data.type !== 'transcribe') return;
+          try {
+            await load(data.model);
+            const out = await asr(data.audio, {
+              language: data.language || null,
+              task: 'transcribe',
+              chunk_length_s: 30,
+              stride_length_s: 5
+            });
+            const text = Array.isArray(out) ? out.map((o) => o.text).join(' ') : out.text;
+            self.postMessage({ type: 'result', id: data.id, text: (text || '').trim() });
+          } catch (err) {
+            self.postMessage({ type: 'error', id: data.id, message: String((err && err.message) || err) });
+          }
+        };
+      `;
+
+      const whisperClient = (() => {
+        let worker = null;
+        let seq = 0;
+        const pending = new Map();
+        let onProgress = null;
+
+        function ensureWorker() {
+          if (worker) return worker;
+          const url = URL.createObjectURL(new Blob([WHISPER_WORKER_SRC], { type: 'text/javascript' }));
+          worker = new Worker(url, { type: 'module' });
+          worker.onmessage = ({ data }) => {
+            if (data.type === 'progress' || data.type === 'ready') {
+              if (onProgress) onProgress(data);
+              return;
+            }
+            const job = pending.get(data.id);
+            if (!job) return;
+            pending.delete(data.id);
+            if (data.type === 'result') job.resolve(data.text);
+            else job.reject(new Error(data.message));
+          };
+          worker.onerror = (e) => {
+            const err = new Error(e.message || 'Whisper worker failed to start (offline?)');
+            pending.forEach((job) => job.reject(err));
+            pending.clear();
+            worker.terminate();
+            worker = null;
+          };
+          return worker;
+        }
+
+        return {
+          setProgressHandler(fn) { onProgress = fn; },
+          transcribe(audio, { model, language }) {
+            const w = ensureWorker();
+            const id = ++seq;
+            return new Promise((resolve, reject) => {
+              pending.set(id, { resolve, reject });
+              w.postMessage({ type: 'transcribe', id, audio, model, language }, [audio.buffer]);
+            });
+          }
+        };
+      })();
+
+      function loadWhisperModel() {
+        try {
+          const saved = localStorage.getItem(WHISPER_MODEL_KEY);
+          if (saved && WHISPER_MODELS.includes(saved)) return saved;
+        } catch (_) {}
+        return 'onnx-community/whisper-base';
+      }
+
+      // Whisper hint from the speech-language picker. Whisper handles English words inside Malay
+      // speech reasonably when told the main language; auto-detect can pick the wrong one per chunk.
+      function whisperLanguageHint() {
+        return (state.speechLang || '').startsWith('ms') ? 'malay' : 'english';
+      }
+
+      // Whisper needs 16 kHz mono Float32 PCM. Decode the recording, then resample offline.
+      async function decodeAudioBlobTo16kMono(blob) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new Ctx();
+        try {
+          const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+          const frames = Math.max(1, Math.ceil(decoded.duration * 16000));
+          const offline = new OfflineAudioContext(1, frames, 16000);
+          const src = offline.createBufferSource();
+          src.buffer = decoded; // multi-channel input is down-mixed to the mono destination
+          src.connect(offline.destination);
+          src.start();
+          const rendered = await offline.startRendering();
+          return new Float32Array(rendered.getChannelData(0));
+        } finally {
+          try { await ctx.close(); } catch (_) {}
+        }
+      }
+
+      async function transcribeMemoryWithWhisper(mem) {
+        const audio = await decodeAudioBlobTo16kMono(mem.audioBlob);
+        return whisperClient.transcribe(audio, { model: state.whisperModel, language: whisperLanguageHint() });
+      }
+
+      function setWhisperButtonLabel(text) {
+        el.upgradeQueuedLabel.textContent = text || 'Upgrade Queued';
+      }
+
+      whisperClient.setProgressHandler((p) => {
+        if (p.type === 'progress' && p.total) {
+          const mb = (n) => (n / 1048576).toFixed(0);
+          setWhisperButtonLabel(`Downloading ${Math.round(p.progress)}%`);
+          el.speechApiStatus.textContent = `Whisper ${mb(p.loaded)}/${mb(p.total)} MB`;
+        } else if (p.type === 'ready') {
+          el.speechApiStatus.textContent = 'Whisper ready';
+        }
+      });
+
+      async function applyWhisperTranscript(mem, text) {
+        if (mem.transcriptionTier !== 'queued' && mem.transcript && !mem.draftTranscript) {
+          mem.draftTranscript = mem.transcript; // keep the live draft for reference
+        }
+        mem.transcript = text;
+        mem.transcriptionTier = 'upgraded';
+        mem.transcribedBy = state.whisperModel.split('/').pop();
+        mem.entities = extractEntities(text);
+        await dbApi.put(mem);
+      }
+
+      // Upgrade (or re-transcribe) the given audio memories with on-device Whisper.
+      async function runWhisperOn(memories, { offerManualFallback = false } = {}) {
+        if (state.whisperBusy) return showNotice('Whisper is already working…');
+        const withAudio = memories.filter((m) => m.audioBlob);
+        if (!withAudio.length) return showNotice('No recorded audio to transcribe.');
+
+        state.whisperBusy = true;
+        let done = 0;
+        let empty = 0;
+        try {
+          for (const mem of withAudio) {
+            setWhisperButtonLabel(`Whisper ${done + 1}/${withAudio.length}`);
+            showNotice(`Transcribing ${done + 1} of ${withAudio.length} on this device…`, 60000);
+            const text = await transcribeMemoryWithWhisper(mem);
+            if (text) await applyWhisperTranscript(mem, text);
+            else empty++;
+            done++;
+            await refreshMemoriesFromDb();
+          }
+          await rebuildAllGraphLinks();
+          await refreshMemoriesFromDb();
+          showNotice(`Whisper transcribed ${done - empty} of ${withAudio.length}${empty ? ` (${empty} had no speech)` : ''}.`);
+        } catch (err) {
+          console.error('[Whisper]', err);
+          await refreshMemoriesFromDb();
+          const firstRun = done === 0;
+          showNotice(firstRun
+            ? 'Whisper could not load. The first run needs internet to download the model.'
+            : `Whisper stopped after ${done}: ${err.message}`, 6000);
+          if (firstRun && offerManualFallback && window.confirm('Whisper could not load. Type the queued transcripts manually instead?')) {
+            await manualUpgradeQueued();
+          }
+        } finally {
+          state.whisperBusy = false;
+          setWhisperButtonLabel();
+        }
+      }
+
       async function handleUpgradeQueued() {
+        const queued = state.memories.filter((m) => m.transcriptionTier === 'queued');
+        if (!queued.length) return showNotice('No queued audio memories to upgrade.');
+        await runWhisperOn(queued, { offerManualFallback: true });
+      }
+
+      // Fallback when Whisper can't load: listen and type each queued transcript.
+      async function manualUpgradeQueued() {
         const queued = state.memories.filter((m) => m.transcriptionTier === 'queued');
         if (!queued.length) return showNotice('No queued audio memories to upgrade.');
 
@@ -2179,7 +2576,7 @@
 
           const hint = mem.transcript === '[Audio queued for transcription]' ? '' : mem.transcript;
           const entered = window.prompt(
-            `Simulated Tier-2 Offline Whisper Upgrade (${formatRelativeAge(mem.createdAt)}):\nEnter verified transcript for this queued audio clip:`,
+            `Manual transcript (${formatRelativeAge(mem.createdAt)}):\nListen and type what was said:`,
             hint
           );
 
@@ -2322,6 +2719,14 @@
         else startRecording();
       });
 
+      state.whisperModel = loadWhisperModel();
+      el.whisperModelSelect.value = state.whisperModel;
+      el.whisperModelSelect.addEventListener('change', () => {
+        state.whisperModel = el.whisperModelSelect.value;
+        try { localStorage.setItem(WHISPER_MODEL_KEY, state.whisperModel); } catch (_) {}
+        showNotice(`Whisper model: ${state.whisperModel.split('/').pop()} (downloads on first use).`);
+      });
+
       state.speechLang = loadSpeechLang();
       el.speechLangSelect.value = state.speechLang;
       el.speechLangSelect.addEventListener('change', () => {
@@ -2413,6 +2818,13 @@
 
       // Memory Web Graph Modal & Canvas Interactions
       el.openGraphBtn.addEventListener('click', () => graphEngine.open(state.memories));
+      el.openNotesBtn.addEventListener('click', () => openNotesDrawer());
+      el.closeNotesBtn.addEventListener('click', () => el.notesDrawer.classList.add('hidden'));
+      el.notesDrawer.addEventListener('click', (e) => {
+        if (e.target === el.notesDrawer) el.notesDrawer.classList.add('hidden');
+      });
+      el.notesTabTimeline.addEventListener('click', () => { state.notesTab = 'timeline'; el.notesList.scrollTop = 0; renderNotes(); });
+      el.notesTabAgenda.addEventListener('click', () => { state.notesTab = 'agenda'; el.notesList.scrollTop = 0; renderNotes(); });
       el.closeGraphBtn.addEventListener('click', () => {
         graphEngine.close();
         el.graphModal.classList.add('hidden');
