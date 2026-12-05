@@ -154,6 +154,18 @@
           <option value="en-US">EN (en-US)</option>
         </select>
 
+        <!-- Whisper (offline speech-to-text) model size -->
+        <select
+          id="whisperModelSelect"
+          title="Whisper model used to transcribe recordings on this device. Bigger = more accurate (esp. Malay), but a larger one-time download and slower."
+          aria-label="Whisper model"
+          class="px-2 py-1.5 rounded-lg text-xs font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-muted hover:text-ev-text focus:outline-none focus:border-ev-amber/60 transition"
+        >
+          <option value="onnx-community/whisper-tiny">Whisper tiny</option>
+          <option value="onnx-community/whisper-base">Whisper base</option>
+          <option value="onnx-community/whisper-small">Whisper small</option>
+        </select>
+
         <!-- Tier 2 Capture Mode Toggle -->
         <button
           id="tierToggleBtn"
@@ -171,7 +183,7 @@
           type="button"
           class="hidden items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-ev-amber/10 hover:bg-ev-amber/20 border border-ev-amber/30 text-ev-amber transition"
         >
-          <span>Upgrade Queued</span>
+          <span id="upgradeQueuedLabel">Upgrade Queued</span>
           <span id="queuedCountBadge" class="font-mono text-[11px] px-1 rounded bg-ev-amber/20">0</span>
         </button>
 
@@ -1102,6 +1114,8 @@
         speechEndPromise: null,
         speechOnlyCapture: false,
         notesTab: 'timeline', // 'timeline' | 'agenda'
+        whisperModel: 'onnx-community/whisper-base',
+        whisperBusy: false,
         speechPulseTimeout: null,
         mediaRecorder: null,
         mediaStream: null,
@@ -1126,6 +1140,8 @@
       const el = {
         memoryCountBadge: document.getElementById('memoryCountBadge'),
         speechLangSelect: document.getElementById('speechLangSelect'),
+        whisperModelSelect: document.getElementById('whisperModelSelect'),
+        upgradeQueuedLabel: document.getElementById('upgradeQueuedLabel'),
         openNotesBtn: document.getElementById('openNotesBtn'),
         notesDrawer: document.getElementById('notesDrawer'),
         notesTabTimeline: document.getElementById('notesTabTimeline'),
@@ -1734,7 +1750,7 @@
           <div class="flex items-center gap-2 flex-wrap">
             ${headerPrefix ? `<span class="text-ev-text">${escapeHtml(headerPrefix)}</span>` : ''}
             <span>${formatRelativeAge(memory.createdAt)}</span>
-            <span class="px-1.5 py-0.5 rounded bg-ev-bg border border-ev-border text-[10px]">${escapeHtml(memory.transcriptionTier)}</span>
+            <span class="px-1.5 py-0.5 rounded bg-ev-bg border border-ev-border text-[10px]">${escapeHtml(memory.transcribedBy ? `${memory.transcriptionTier} · ${memory.transcribedBy}` : memory.transcriptionTier)}</span>
             ${via1Hop ? `<span class="px-1.5 py-0.5 rounded bg-ev-purple/15 text-ev-purple border border-ev-purple/30 text-[10px]">1-Hop: ${escapeHtml(hopReason)}</span>` : ''}
           </div>
           <div class="flex items-center gap-2" title="Graceful warmth score: ${effWarmth.toFixed(2)}">
@@ -1775,6 +1791,12 @@
             await boostMemoryWarmth(memory.id);
           });
           actions.appendChild(playBtn);
+        }
+
+        if (memory.audioBlob) {
+          actions.appendChild(makeActionBtn(memory.transcriptionTier === 'queued' ? '✨ Transcribe' : '✨ Re-transcribe', 'bg-ev-amber/10 hover:bg-ev-amber/20 text-ev-amber border-ev-amber/25', async () => {
+            await runWhisperOn([memory]);
+          }));
         }
 
         actions.appendChild(makeActionBtn('🔊 Read Aloud', 'bg-ev-cyan/10 hover:bg-ev-cyan/20 text-ev-cyan border-ev-cyan/25', async () => {
@@ -2330,7 +2352,215 @@
       /* ==========================================================================
        * 10. UPGRADE QUEUED SIMULATION & SEED DEMO & SYNC JSON
        * ========================================================================== */
+      /* ==========================================================================
+       * TIER 2: ON-DEVICE WHISPER (Transformers.js in a Web Worker)
+       * The model is downloaded once from Hugging Face and cached by the browser
+       * (Cache Storage); audio never leaves the device.
+       * ========================================================================== */
+
+      const TRANSFORMERS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js';
+      const WHISPER_MODEL_KEY = 'echovault.whisperModel';
+      const WHISPER_MODELS = ['onnx-community/whisper-tiny', 'onnx-community/whisper-base', 'onnx-community/whisper-small'];
+
+      const WHISPER_WORKER_SRC = `
+        import { pipeline, env } from '${TRANSFORMERS_URL}';
+        env.allowLocalModels = false;
+        let asr = null;
+        let loadedModel = null;
+
+        async function load(model) {
+          if (asr && loadedModel === model) return;
+          if (asr && asr.dispose) { try { await asr.dispose(); } catch (_) {} }
+          asr = null;
+          const progress_callback = (p) => {
+            if (p.status === 'progress_total') self.postMessage({ type: 'progress', progress: p.progress, loaded: p.loaded, total: p.total });
+          };
+          // WebGPU is much faster where available; fall back to WASM (CPU) otherwise.
+          if (self.navigator && self.navigator.gpu) {
+            try {
+              asr = await pipeline('automatic-speech-recognition', model, {
+                device: 'webgpu', dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' }, progress_callback
+              });
+            } catch (_) { asr = null; }
+          }
+          if (!asr) {
+            asr = await pipeline('automatic-speech-recognition', model, { device: 'wasm', dtype: 'q8', progress_callback });
+          }
+          loadedModel = model;
+          self.postMessage({ type: 'ready', model });
+        }
+
+        self.onmessage = async ({ data }) => {
+          if (data.type !== 'transcribe') return;
+          try {
+            await load(data.model);
+            const out = await asr(data.audio, {
+              language: data.language || null,
+              task: 'transcribe',
+              chunk_length_s: 30,
+              stride_length_s: 5
+            });
+            const text = Array.isArray(out) ? out.map((o) => o.text).join(' ') : out.text;
+            self.postMessage({ type: 'result', id: data.id, text: (text || '').trim() });
+          } catch (err) {
+            self.postMessage({ type: 'error', id: data.id, message: String((err && err.message) || err) });
+          }
+        };
+      `;
+
+      const whisperClient = (() => {
+        let worker = null;
+        let seq = 0;
+        const pending = new Map();
+        let onProgress = null;
+
+        function ensureWorker() {
+          if (worker) return worker;
+          const url = URL.createObjectURL(new Blob([WHISPER_WORKER_SRC], { type: 'text/javascript' }));
+          worker = new Worker(url, { type: 'module' });
+          worker.onmessage = ({ data }) => {
+            if (data.type === 'progress' || data.type === 'ready') {
+              if (onProgress) onProgress(data);
+              return;
+            }
+            const job = pending.get(data.id);
+            if (!job) return;
+            pending.delete(data.id);
+            if (data.type === 'result') job.resolve(data.text);
+            else job.reject(new Error(data.message));
+          };
+          worker.onerror = (e) => {
+            const err = new Error(e.message || 'Whisper worker failed to start (offline?)');
+            pending.forEach((job) => job.reject(err));
+            pending.clear();
+            worker.terminate();
+            worker = null;
+          };
+          return worker;
+        }
+
+        return {
+          setProgressHandler(fn) { onProgress = fn; },
+          transcribe(audio, { model, language }) {
+            const w = ensureWorker();
+            const id = ++seq;
+            return new Promise((resolve, reject) => {
+              pending.set(id, { resolve, reject });
+              w.postMessage({ type: 'transcribe', id, audio, model, language }, [audio.buffer]);
+            });
+          }
+        };
+      })();
+
+      function loadWhisperModel() {
+        try {
+          const saved = localStorage.getItem(WHISPER_MODEL_KEY);
+          if (saved && WHISPER_MODELS.includes(saved)) return saved;
+        } catch (_) {}
+        return 'onnx-community/whisper-base';
+      }
+
+      // Whisper hint from the speech-language picker. Whisper handles English words inside Malay
+      // speech reasonably when told the main language; auto-detect can pick the wrong one per chunk.
+      function whisperLanguageHint() {
+        return (state.speechLang || '').startsWith('ms') ? 'malay' : 'english';
+      }
+
+      // Whisper needs 16 kHz mono Float32 PCM. Decode the recording, then resample offline.
+      async function decodeAudioBlobTo16kMono(blob) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new Ctx();
+        try {
+          const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+          const frames = Math.max(1, Math.ceil(decoded.duration * 16000));
+          const offline = new OfflineAudioContext(1, frames, 16000);
+          const src = offline.createBufferSource();
+          src.buffer = decoded; // multi-channel input is down-mixed to the mono destination
+          src.connect(offline.destination);
+          src.start();
+          const rendered = await offline.startRendering();
+          return new Float32Array(rendered.getChannelData(0));
+        } finally {
+          try { await ctx.close(); } catch (_) {}
+        }
+      }
+
+      async function transcribeMemoryWithWhisper(mem) {
+        const audio = await decodeAudioBlobTo16kMono(mem.audioBlob);
+        return whisperClient.transcribe(audio, { model: state.whisperModel, language: whisperLanguageHint() });
+      }
+
+      function setWhisperButtonLabel(text) {
+        el.upgradeQueuedLabel.textContent = text || 'Upgrade Queued';
+      }
+
+      whisperClient.setProgressHandler((p) => {
+        if (p.type === 'progress' && p.total) {
+          const mb = (n) => (n / 1048576).toFixed(0);
+          setWhisperButtonLabel(`Downloading ${Math.round(p.progress)}%`);
+          el.speechApiStatus.textContent = `Whisper ${mb(p.loaded)}/${mb(p.total)} MB`;
+        } else if (p.type === 'ready') {
+          el.speechApiStatus.textContent = 'Whisper ready';
+        }
+      });
+
+      async function applyWhisperTranscript(mem, text) {
+        if (mem.transcriptionTier !== 'queued' && mem.transcript && !mem.draftTranscript) {
+          mem.draftTranscript = mem.transcript; // keep the live draft for reference
+        }
+        mem.transcript = text;
+        mem.transcriptionTier = 'upgraded';
+        mem.transcribedBy = state.whisperModel.split('/').pop();
+        mem.entities = extractEntities(text);
+        await dbApi.put(mem);
+      }
+
+      // Upgrade (or re-transcribe) the given audio memories with on-device Whisper.
+      async function runWhisperOn(memories, { offerManualFallback = false } = {}) {
+        if (state.whisperBusy) return showNotice('Whisper is already working…');
+        const withAudio = memories.filter((m) => m.audioBlob);
+        if (!withAudio.length) return showNotice('No recorded audio to transcribe.');
+
+        state.whisperBusy = true;
+        let done = 0;
+        let empty = 0;
+        try {
+          for (const mem of withAudio) {
+            setWhisperButtonLabel(`Whisper ${done + 1}/${withAudio.length}`);
+            showNotice(`Transcribing ${done + 1} of ${withAudio.length} on this device…`, 60000);
+            const text = await transcribeMemoryWithWhisper(mem);
+            if (text) await applyWhisperTranscript(mem, text);
+            else empty++;
+            done++;
+            await refreshMemoriesFromDb();
+          }
+          await rebuildAllGraphLinks();
+          await refreshMemoriesFromDb();
+          showNotice(`Whisper transcribed ${done - empty} of ${withAudio.length}${empty ? ` (${empty} had no speech)` : ''}.`);
+        } catch (err) {
+          console.error('[Whisper]', err);
+          await refreshMemoriesFromDb();
+          const firstRun = done === 0;
+          showNotice(firstRun
+            ? 'Whisper could not load. The first run needs internet to download the model.'
+            : `Whisper stopped after ${done}: ${err.message}`, 6000);
+          if (firstRun && offerManualFallback && window.confirm('Whisper could not load. Type the queued transcripts manually instead?')) {
+            await manualUpgradeQueued();
+          }
+        } finally {
+          state.whisperBusy = false;
+          setWhisperButtonLabel();
+        }
+      }
+
       async function handleUpgradeQueued() {
+        const queued = state.memories.filter((m) => m.transcriptionTier === 'queued');
+        if (!queued.length) return showNotice('No queued audio memories to upgrade.');
+        await runWhisperOn(queued, { offerManualFallback: true });
+      }
+
+      // Fallback when Whisper can't load: listen and type each queued transcript.
+      async function manualUpgradeQueued() {
         const queued = state.memories.filter((m) => m.transcriptionTier === 'queued');
         if (!queued.length) return showNotice('No queued audio memories to upgrade.');
 
@@ -2346,7 +2576,7 @@
 
           const hint = mem.transcript === '[Audio queued for transcription]' ? '' : mem.transcript;
           const entered = window.prompt(
-            `Simulated Tier-2 Offline Whisper Upgrade (${formatRelativeAge(mem.createdAt)}):\nEnter verified transcript for this queued audio clip:`,
+            `Manual transcript (${formatRelativeAge(mem.createdAt)}):\nListen and type what was said:`,
             hint
           );
 
@@ -2487,6 +2717,14 @@
       el.captureOrbBtn.addEventListener('click', () => {
         if (state.isRecording) stopRecording();
         else startRecording();
+      });
+
+      state.whisperModel = loadWhisperModel();
+      el.whisperModelSelect.value = state.whisperModel;
+      el.whisperModelSelect.addEventListener('change', () => {
+        state.whisperModel = el.whisperModelSelect.value;
+        try { localStorage.setItem(WHISPER_MODEL_KEY, state.whisperModel); } catch (_) {}
+        showNotice(`Whisper model: ${state.whisperModel.split('/').pop()} (downloads on first use).`);
       });
 
       state.speechLang = loadSpeechLang();
