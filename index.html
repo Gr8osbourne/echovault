@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0B0D10" />
   <title>EchoVault v2.1 — Personal Memory & Action Router</title>
 
@@ -121,7 +121,7 @@
   </style>
 </head>
 
-<body class="min-h-screen h-[100dvh] flex flex-col overflow-hidden select-none bg-ev-bg text-ev-text">
+<body style="height: 100vh; height: 100dvh;" class="flex flex-col overflow-hidden select-none bg-ev-bg text-ev-text">
 
   <!-- ==================== 1. TOP STATUS BAR ==================== -->
   <header class="shrink-0 z-20 px-4 py-3 border-b border-ev-border bg-ev-bg/90 backdrop-blur-md">
@@ -373,7 +373,7 @@
   </div>
 
   <!-- ==================== 4. BOTTOM "ASK" VOICE SEARCH DOCK ==================== -->
-  <footer class="shrink-0 z-20 px-4 py-3 border-t border-ev-border bg-ev-bg/95 backdrop-blur-md">
+  <footer style="padding-bottom: max(0.75rem, env(safe-area-inset-bottom));" class="shrink-0 z-20 px-4 pt-3 border-t border-ev-border bg-ev-bg/95 backdrop-blur-md">
     <div class="max-w-xl mx-auto flex items-center gap-2">
       <button
         id="askVoiceBtn"
