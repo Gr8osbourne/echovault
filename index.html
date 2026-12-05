@@ -140,6 +140,20 @@
 
       <!-- Utility Controls -->
       <div class="flex items-center gap-1.5 flex-wrap">
+        <!-- Speech Recognition Language (Web Speech API accepts one language per session) -->
+        <select
+          id="speechLangSelect"
+          title="Speech recognition language. Web Speech listens for one language at a time; pick the one you mostly speak."
+          aria-label="Speech recognition language"
+          class="px-2 py-1.5 rounded-lg text-xs font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-muted hover:text-ev-text focus:outline-none focus:border-ev-cyan/60 transition"
+        >
+          <option value="ms-MY">BM (ms-MY)</option>
+          <option value="en-SG">EN (en-SG)</option>
+          <option value="en-IN">EN (en-IN)</option>
+          <option value="en-GB">EN (en-GB)</option>
+          <option value="en-US">EN (en-US)</option>
+        </select>
+
         <!-- Tier 2 Capture Mode Toggle -->
         <button
           id="tierToggleBtn"
@@ -597,8 +611,33 @@
         'want', 'was', 'we', 'were', 'what', 'when', 'where', 'who', 'will', 'with',
         'would', 'you', 'your', 'am', 'pm', 'monday', 'tuesday', 'wednesday',
         'thursday', 'friday', 'saturday', 'sunday', 'morning', 'afternoon', 'evening',
-        'hours', 'hour', 'minutes', 'minute', 'remember', 'note', 'about', 'check'
+        'hours', 'hour', 'minutes', 'minute', 'remember', 'note', 'about', 'check',
+        // Bahasa Melayu / Manglish function words
+        'saya', 'aku', 'kita', 'kami', 'dia', 'mereka', 'awak', 'kau', 'nak', 'hendak', 'akan',
+        'perlu', 'kena', 'dan', 'atau', 'yang', 'ini', 'itu', 'tu', 'untuk', 'utk', 'pada', 'dengan',
+        'dgn', 'dari', 'daripada', 'kat', 'dekat', 'esok', 'lusa', 'hari', 'malam', 'pagi', 'petang',
+        'tengah', 'pukul', 'jam', 'minit', 'minggu', 'bulan', 'depan', 'tadi', 'nanti', 'sudah', 'dah',
+        'belum', 'ada', 'tak', 'tidak', 'boleh', 'lagi', 'juga', 'jugak', 'lah', 'kan', 'pun',
+        'macam', 'sebab', 'jumpa', 'telefon', 'mesej', 'tanya', 'ingat', 'ingatkan', 'tolong',
+        'pergi', 'balik', 'buat', 'semua', 'sikit', 'isnin', 'selasa', 'rabu', 'khamis', 'jumaat',
+        'sabtu', 'ahad', 'beritahu', 'bagitau', 'hubungi', 'meh', 'lor', 'wei', 'okay', 'ok', 'pasal',
+        'encik', 'puan', 'cik', 'dato', 'datuk', 'tuan', 'kak', 'abang', 'bang', 'adik'
       ]);
+
+      const MALAY_DAY_RE = 'isnin|selasa|rabu|khamis|jumaat|sabtu|ahad';
+      const MALAY_DAY_TO_EN = {
+        isnin: 'monday', selasa: 'tuesday', rabu: 'wednesday', khamis: 'thursday',
+        jumaat: 'friday', sabtu: 'saturday', ahad: 'sunday'
+      };
+      const DAY_NAME_ONLY_RE = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Today|Tomorrow|Tonight|Isnin|Selasa|Rabu|Khamis|Jumaat|Sabtu|Ahad|Esok|Lusa)$/i;
+
+      // Keep the first `minKeep` words, then continue only while words start with a capital letter.
+      function keepCapitalizedRun(text, minKeep = 1) {
+        const words = (text || '').trim().split(/\s+/);
+        let n = Math.min(minKeep, words.length);
+        while (n < words.length && /^[A-Z0-9]/.test(words[n])) n++;
+        return words.slice(0, n).join(' ');
+      }
 
       function dedupeClean(arr) {
         const seen = new Set();
@@ -633,19 +672,32 @@
           /\bin\s+\d+\s+(?:minute|minutes|min|mins|hour|hours|hr|hrs|day|days)\b/gi,
           /\b(?:at|by)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi,
           /\b\d{1,2}:\d{2}\s*(?:am|pm)?\b/gi,
-          /\b(?:tomorrow|tonight|today\s+evening|this\s+evening|this\s+afternoon)\b/gi
+          /\b(?:tomorrow|tonight|today\s+evening|this\s+evening|this\s+afternoon)\b/gi,
+          // Bahasa Melayu
+          new RegExp(`\\b(?:esok|lusa|hari\\s+ini|malam\\s+ini|petang\\s+ini|pagi\\s+ini|(?:hari\\s+)?(?:${MALAY_DAY_RE})(?:\\s+(?:depan|ni|ini))?)(?:\\s+(?:pagi|petang|malam|tengah\\s+hari))?(?:\\s+(?:pukul|jam|pkl)\\s+\\d{1,2}(?:[:.]\\d{2})?(?:\\s*(?:am|pm|pagi|petang|malam|tengah\\s+hari))?)?\\b`, 'gi'),
+          /\b(?:pukul|jam|pkl)\s+\d{1,2}(?:[:.]\d{2})?(?:\s*(?:am|pm|pagi|petang|malam|tengah\s+hari))?\b/gi,
+          /\bdalam\s+\d+\s+(?:minit|jam|hari)\b/gi,
+          /\bminggu\s+depan\b/gi
         ];
         for (const re of timePatterns) {
           const matches = raw.match(re);
           if (matches) times.push(...matches.map((m) => m.replace(/^(?:at|by|on)\s+/i, '').trim()));
         }
+        // Drop fragments already covered by a longer match (e.g. "esok" inside "esok pukul 3 petang").
+        for (let i = times.length - 1; i >= 0; i--) {
+          const t = times[i].toLowerCase();
+          if (times.some((o, j) => j !== i && o.length > t.length && o.toLowerCase().includes(t))) times.splice(i, 1);
+        }
 
         // 2) CONTACT extraction (case-insensitive trigger verbs, capitalized proper name)
-        const contactVerbsRe = /\b(?:call|text|message|email|meet|meeting|with|ask|tell|ping|whatsapp|dm|reply\s+to)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\b/gi;
+        const contactVerbsRe = /\b(?:call|text|message|email|meet|meeting|with|ask|tell|ping|whatsapp|dm|reply\s+to|jumpa|telefon|mesej|tanya|beritahu|bagitau|hubungi|dengan|dgn|ingatkan)\s+(?:(?:encik|en|puan|pn|cik|dato|datuk|tuan|kak|abang|bang|adik|dr)\.?\s+)?([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\b/gi;
         let match;
         while ((match = contactVerbsRe.exec(raw)) !== null) {
-          const candidate = match[1];
-          if (/^[A-Z]/.test(candidate) && !/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Today|Tomorrow|Tonight|The|My)$/i.test(candidate)) {
+          // The regex is case-insensitive (for the verbs), so trim trailing lowercase words ourselves.
+          const candidate = keepCapitalizedRun(match[1], 1);
+          // Re-scan from the candidate so "meeting dengan Aiman" still finds Aiman.
+          contactVerbsRe.lastIndex = match.index + match[0].length - match[1].length;
+          if (/^[A-Z]/.test(candidate) && !DAY_NAME_ONLY_RE.test(candidate) && !/^(The|My|Saya|Dia|Kita|Kami|Mereka)$/i.test(candidate)) {
             contacts.push(candidate);
           }
         }
@@ -655,11 +707,11 @@
         }
 
         // 3) PLACE extraction
-        const placePrepRe = /\b(?:at|to|near|visit|inside|outside|from)\s+(?:the\s+)?([A-Z][A-Za-z0-9'&-]+(?:\s+[A-Z][A-Za-z0-9'&-]+){0,3})/g;
+        const placePrepRe = /\b(?:at|to|near|visit|inside|outside|from|di|ke|kat|dekat|dari)\s+(?:the\s+)?([A-Z][A-Za-z0-9'&-]+(?:\s+[A-Z][A-Za-z0-9'&-]+){0,3})/g;
         while ((match = placePrepRe.exec(raw)) !== null) {
           const cand = match[1].trim();
           const isContact = contacts.some((c) => c.toLowerCase() === cand.toLowerCase());
-          const isDay = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Today|Tomorrow|Tonight)$/i.test(cand);
+          const isDay = DAY_NAME_ONLY_RE.test(cand.split(/\s+/)[0]);
           if (!isContact && !isDay) {
             places.push(cand);
           }
@@ -667,6 +719,14 @@
         const venueRe = /\b([A-Za-z0-9'&-]+(?:\s+[A-Za-z0-9'&-]+){0,2}\s+(?:Cafe|Coffee|Office|Station|Airport|Hospital|Clinic|Gym|Mall|Park|Street|St|Ave|Avenue|Road|Rd|Studio|Market|Hotel|Restaurant|Library|Bistro|Lab|HQ))\b/gi;
         while ((match = venueRe.exec(raw)) !== null) {
           places.push(match[1].trim());
+        }
+        // Malay venues put the type first: "Jalan Ampang", "Kedai Kopi Ah Seng", "Masjid Jamek".
+        const malayVenueRe = /\b((?:Jalan|Jln|Lorong|Kedai(?:\s+Kopi|\s+Makan)?|Restoran|Kafe|Pasar(?:\s+Raya|\s+Malam)?|Masjid|Surau|Stesen|Pejabat|Taman|Bandar|Klinik|Hospital|Wisma|Menara|Plaza|Mamak|Medan|Pusat|Dewan|Sekolah|Universiti|Lapangan\s+Terbang)\s+[A-Za-z0-9'&-]+(?:\s+[A-Z][A-Za-z0-9'&-]+){0,2})/gi;
+        while ((match = malayVenueRe.exec(raw)) !== null) {
+          const words = match[1].trim().split(/\s+/);
+          // Keep the venue type + first name word, then only further Capitalised words.
+          const typeLen = /^(Kedai|Pasar|Lapangan)$/i.test(words[0]) && words[1] && /^(Kopi|Makan|Raya|Malam|Terbang)$/i.test(words[1]) ? 2 : 1;
+          places.push(keepCapitalizedRun(words.join(' '), typeLen + 1));
         }
 
         const cleanPlaces = dedupeClean(places);
@@ -854,10 +914,34 @@
         window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
       }
 
+      // Map Malay time phrases onto the English forms parseNaturalTimeToDate already understands.
+      function normalizeMalayTime(txt) {
+        let t = ` ${txt} `;
+        t = t.replace(/\bdalam\s+(\d+)\s+minit\b/g, 'in $1 minutes')
+             .replace(/\bdalam\s+(\d+)\s+jam\b/g, 'in $1 hours')
+             .replace(/\bdalam\s+(\d+)\s+hari\b/g, 'in $1 days')
+             .replace(/\blusa\b/g, 'in 2 days')
+             .replace(/\besok\b/g, 'tomorrow')
+             .replace(/\bmalam\s+(?:ini|ni|nanti)\b/g, 'tonight')
+             .replace(/\bhari\s+ini\b/g, 'today')
+             .replace(/\bminggu\s+depan\b/g, 'in 7 days');
+        t = t.replace(new RegExp(`\\b(?:hari\\s+)?(${MALAY_DAY_RE})\\s+depan\\b`, 'g'), (_, d) => `next ${MALAY_DAY_TO_EN[d]}`);
+        t = t.replace(new RegExp(`\\b(?:hari\\s+)?(${MALAY_DAY_RE})\\b`, 'g'), (_, d) => MALAY_DAY_TO_EN[d]);
+        // "pukul 3.30 petang" -> "3:30 pm"
+        t = t.replace(/\b(?:pukul|jam|pkl)\s+/g, '');
+        t = t.replace(/\b(\d{1,2})\.(\d{2})\b/g, '$1:$2');
+        t = t.replace(/\b(\d{1,2}(?::\d{2})?)\s*pagi\b/g, '$1 am')
+             .replace(/\b(\d{1,2}(?::\d{2})?)\s*(?:petang|malam)\b/g, '$1 pm')
+             .replace(/\b(\d{1,2}(?::\d{2})?)\s*tengah\s+hari\b/g, (_, n) => (parseInt(n, 10) >= 11 ? `${n} am` : `${n} pm`).replace(/^12(:\d{2})? am$/, '12$1 pm'));
+        t = t.replace(/\bpagi\b/g, 'morning').replace(/\btengah\s+hari\b/g, 'afternoon')
+             .replace(/\bpetang\b/g, 'afternoon').replace(/\bmalam\b/g, 'evening');
+        return t.replace(/\s+/g, ' ').trim();
+      }
+
       function parseNaturalTimeToDate(timeText) {
         const now = new Date();
         const target = new Date(now.getTime());
-        const txt = (timeText || '').toLowerCase().trim();
+        const txt = normalizeMalayTime((timeText || '').toLowerCase().trim());
 
         if (!txt) {
           target.setHours(now.getHours() + 1, 0, 0, 0);
@@ -890,8 +974,11 @@
         }
 
         // Time of day
-        const clockMatch = txt.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
-        if (clockMatch && !relMatch) {
+        // Only "in N days" survives to here (minutes/hours returned early); strip it so its number
+        // isn't mistaken for a clock time, e.g. "lusa pukul 3 petang" -> "in 2 days 3 pm".
+        const clockSrc = relMatch ? txt.replace(relMatch[0], ' ') : txt;
+        const clockMatch = clockSrc.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+        if (clockMatch) {
           let hour = parseInt(clockMatch[1], 10);
           const min = clockMatch[2] ? parseInt(clockMatch[2], 10) : 0;
           const meridiem = (clockMatch[3] || '').toLowerCase();
@@ -902,7 +989,7 @@
             hour += 12;
           }
           target.setHours(hour, min, 0, 0);
-          if (!txt.includes('tomorrow') && target.getTime() <= now.getTime()) {
+          if (!txt.includes('tomorrow') && !relMatch && target.getTime() <= now.getTime()) {
             target.setDate(target.getDate() + 1);
           }
           return target;
@@ -976,6 +1063,9 @@
         memories: [],
         isRecording: false,
         captureMode: 'draft', // 'draft' | 'queued'
+        speechLang: 'en-US', // resolved by loadSpeechLang() during init
+        speechSessionFinals: '', // finals committed by earlier recognition sessions (after auto-restart)
+        speechEndPromise: null,
         mediaRecorder: null,
         mediaStream: null,
         audioChunks: [],
@@ -998,6 +1088,7 @@
 
       const el = {
         memoryCountBadge: document.getElementById('memoryCountBadge'),
+        speechLangSelect: document.getElementById('speechLangSelect'),
         tierToggleBtn: document.getElementById('tierToggleBtn'),
         tierToggleDot: document.getElementById('tierToggleDot'),
         tierToggleLabel: document.getElementById('tierToggleLabel'),
@@ -1102,6 +1193,29 @@
 
       function getSpeechRecognitionCtor() {
         return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+      }
+
+      // Web Speech recognises ONE language per session; there is no code-switching mode.
+      // ms-MY copes with common English loanwords; en-SG / en-IN models suit Malaysian-accented English
+      // better than en-US. Let the user choose and remember it.
+      const SPEECH_LANG_KEY = 'echovault.speechLang';
+      const SPEECH_LANGS = ['ms-MY', 'en-SG', 'en-IN', 'en-GB', 'en-US'];
+
+      function loadSpeechLang() {
+        try {
+          const saved = localStorage.getItem(SPEECH_LANG_KEY);
+          if (saved && SPEECH_LANGS.includes(saved)) return saved;
+        } catch (_) {}
+        const nav = (navigator.language || '').toLowerCase();
+        let tz = '';
+        try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) {}
+        if (nav.startsWith('ms') || tz === 'Asia/Kuala_Lumpur' || tz === 'Asia/Kuching') return 'ms-MY';
+        const exact = SPEECH_LANGS.find((l) => l.toLowerCase() === nav);
+        return exact || 'en-US';
+      }
+
+      function saveSpeechLang(lang) {
+        try { localStorage.setItem(SPEECH_LANG_KEY, lang); } catch (_) {}
       }
 
       function startPulseVisualizer(stream) {
@@ -1255,32 +1369,8 @@
             el.liveTranscriptLabel.textContent = 'Live Draft';
             el.speechApiStatus.textContent = 'Web Speech API';
             el.liveTranscriptText.textContent = 'Listening...';
-            const rec = new SpeechCtor();
-            rec.continuous = true;
-            rec.interimResults = true;
-            rec.lang = navigator.language || 'en-US';
-            rec.onresult = (event) => {
-              let finals = '';
-              let interims = '';
-              for (let i = 0; i < event.results.length; i++) {
-                const res = event.results[i];
-                if (res.isFinal) finals += res[0].transcript + ' ';
-                else interims += res[0].transcript;
-              }
-              state.liveFinalTranscript = finals.trim();
-              state.liveInterimTranscript = interims.trim();
-              const combined = `${state.liveFinalTranscript} ${state.liveInterimTranscript}`.trim();
-              el.liveTranscriptText.textContent = combined || 'Listening...';
-            };
-            rec.onerror = (err) => {
-              if (err.error !== 'aborted' && err.error !== 'no-speech') {
-                el.speechApiStatus.textContent = `Draft fallback (${err.error})`;
-              }
-            };
-            try {
-              rec.start();
-              state.speechRec = rec;
-            } catch (_) {}
+            state.speechSessionFinals = '';
+            startSpeechDraftSession(SpeechCtor);
           } else {
             el.liveTranscriptLabel.textContent = 'Audio Only';
             el.speechApiStatus.textContent = 'SpeechRecognition unsupported';
@@ -1294,15 +1384,91 @@
         }
       }
 
-      function stopRecording() {
+      /**
+       * One Web Speech session. Chrome (esp. Android) ends a "continuous" session after a pause
+       * or ~60s, and each new session starts with an empty results list. So we:
+       *  - restart automatically while still recording, and
+       *  - carry earlier sessions' final text forward in state.speechSessionFinals.
+       */
+      function startSpeechDraftSession(SpeechCtor) {
+        const rec = new SpeechCtor();
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.maxAlternatives = 1;
+        rec.lang = state.speechLang;
+        el.speechApiStatus.textContent = `Web Speech · ${state.speechLang}`;
+
+        let sessionFinals = '';
+        let resolveEnd;
+        state.speechEndPromise = new Promise((r) => { resolveEnd = r; });
+
+        rec.onresult = (event) => {
+          let finals = '';
+          let interims = '';
+          for (let i = 0; i < event.results.length; i++) {
+            const res = event.results[i];
+            if (res.isFinal) finals += res[0].transcript + ' ';
+            else interims += res[0].transcript;
+          }
+          sessionFinals = finals.trim();
+          state.liveFinalTranscript = `${state.speechSessionFinals} ${sessionFinals}`.trim();
+          state.liveInterimTranscript = interims.trim();
+          const combined = `${state.liveFinalTranscript} ${state.liveInterimTranscript}`.trim();
+          el.liveTranscriptText.textContent = combined || 'Listening...';
+        };
+
+        rec.onerror = (err) => {
+          if (err.error === 'language-not-supported') {
+            el.speechApiStatus.textContent = `${state.speechLang} unsupported here`;
+            showNotice(`This browser can't recognise ${state.speechLang}. Pick another language.`);
+          } else if (err.error !== 'aborted' && err.error !== 'no-speech') {
+            el.speechApiStatus.textContent = `Draft fallback (${err.error})`;
+          }
+        };
+
+        rec.onend = () => {
+          // Lock in this session's text (and any trailing interim) before a restart wipes the results list.
+          const tail = sessionFinals || state.liveInterimTranscript;
+          state.speechSessionFinals = `${state.speechSessionFinals} ${tail}`.trim();
+          state.liveFinalTranscript = state.speechSessionFinals;
+          state.liveInterimTranscript = '';
+          sessionFinals = '';
+
+          if (state.isRecording && state.captureMode !== 'queued' && state.speechRec === rec) {
+            try {
+              startSpeechDraftSession(SpeechCtor);
+            } catch (_) {
+              state.speechRec = null;
+            }
+          } else if (state.speechRec === rec) {
+            state.speechRec = null;
+          }
+          resolveEnd();
+        };
+
+        try {
+          rec.start();
+          state.speechRec = rec;
+        } catch (_) {
+          resolveEnd();
+        }
+      }
+
+      async function stopRecording() {
         if (!state.isRecording) return;
         state.isRecording = false;
         clearInterval(state.timerInterval);
         stopPulseVisualizer();
         setRecordingVisuals(false);
 
+        // Ask the recogniser to finish and wait (briefly) for its last final result, so the end of
+        // what was said isn't lost or saved as a half-recognised interim.
         if (state.speechRec) {
+          const endPromise = state.speechEndPromise;
           try { state.speechRec.stop(); } catch (_) {}
+          if (endPromise) {
+            await Promise.race([endPromise, new Promise((r) => setTimeout(r, 1500))]);
+          }
           state.speechRec = null;
         }
 
@@ -1429,6 +1595,7 @@
         window.speechSynthesis.cancel();
         const utter = new SpeechSynthesisUtterance(text);
         utter.rate = 1.02;
+        utter.lang = state.speechLang;
         window.speechSynthesis.speak(utter);
       }
 
@@ -1596,7 +1763,7 @@
         const rec = new SpeechCtor();
         rec.continuous = false;
         rec.interimResults = true;
-        rec.lang = navigator.language || 'en-US';
+        rec.lang = state.speechLang;
         rec.onresult = (e) => {
           const text = Array.from(e.results).map((r) => r[0].transcript).join(' ').trim();
           el.askSearchInput.value = text;
@@ -2077,6 +2244,14 @@
       el.captureOrbBtn.addEventListener('click', () => {
         if (state.isRecording) stopRecording();
         else startRecording();
+      });
+
+      state.speechLang = loadSpeechLang();
+      el.speechLangSelect.value = state.speechLang;
+      el.speechLangSelect.addEventListener('change', () => {
+        state.speechLang = el.speechLangSelect.value;
+        saveSpeechLang(state.speechLang);
+        showNotice(`Speech language set to ${state.speechLang}.`);
       });
 
       el.tierToggleBtn.addEventListener('click', () => {
