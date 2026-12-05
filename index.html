@@ -1066,6 +1066,8 @@
         speechLang: 'en-US', // resolved by loadSpeechLang() during init
         speechSessionFinals: '', // finals committed by earlier recognition sessions (after auto-restart)
         speechEndPromise: null,
+        speechOnlyCapture: false,
+        speechPulseTimeout: null,
         mediaRecorder: null,
         mediaStream: null,
         audioChunks: [],
@@ -1305,7 +1307,58 @@
         }
       }
 
+      // Android Chrome can't feed one microphone to both MediaRecorder and SpeechRecognition:
+      // whichever starts second gets silence. So in Instant Draft mode on Android we run speech
+      // recognition only (no raw audio kept). Queued mode still records audio for offline STT.
+      function isAndroid() {
+        return /Android/i.test(navigator.userAgent || '');
+      }
+
+      function shouldUseSpeechOnlyCapture() {
+        return state.captureMode === 'draft' && isAndroid() && Boolean(getSpeechRecognitionCtor());
+      }
+
+      function startSpeechOnlyCapture() {
+        const SpeechCtor = getSpeechRecognitionCtor();
+        state.isRecording = true;
+        state.speechOnlyCapture = true;
+        state.mediaRecorder = null;
+        state.audioChunks = [];
+        state.liveFinalTranscript = '';
+        state.liveInterimTranscript = '';
+        state.speechSessionFinals = '';
+
+        setRecordingVisuals(true);
+        state.recordStartMs = Date.now();
+        state.timerInterval = setInterval(() => {
+          const secs = Math.floor((Date.now() - state.recordStartMs) / 1000);
+          el.recordingTimer.textContent = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+        }, 250);
+
+        el.liveTranscriptBox.classList.remove('hidden');
+        el.liveTranscriptLabel.textContent = 'Live Draft (speech only)';
+        el.liveTranscriptText.textContent = 'Listening...';
+        startSpeechDraftSession(SpeechCtor);
+      }
+
+      // Without a raw audio stream there's no level meter, so pulse the orb whenever new words arrive.
+      function bumpSpeechPulse() {
+        if (!state.speechOnlyCapture || !state.isRecording) return;
+        el.orbPulseOuter.style.transform = 'scale(1.32)';
+        el.orbPulseInner.style.transform = 'scale(1.18)';
+        clearTimeout(state.speechPulseTimeout);
+        state.speechPulseTimeout = setTimeout(() => {
+          el.orbPulseOuter.style.transform = '';
+          el.orbPulseInner.style.transform = '';
+        }, 220);
+      }
+
       async function startRecording() {
+        if (shouldUseSpeechOnlyCapture()) {
+          startSpeechOnlyCapture();
+          return;
+        }
+        state.speechOnlyCapture = false;
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           showNotice('Microphone unavailable here (requires HTTPS or localhost). Use quick text below or + Demo.');
           return;
@@ -1415,10 +1468,21 @@
           state.liveInterimTranscript = interims.trim();
           const combined = `${state.liveFinalTranscript} ${state.liveInterimTranscript}`.trim();
           el.liveTranscriptText.textContent = combined || 'Listening...';
+          bumpSpeechPulse();
         };
+        rec.onspeechstart = bumpSpeechPulse;
 
         rec.onerror = (err) => {
-          if (err.error === 'language-not-supported') {
+          if (err.error === 'not-allowed' || err.error === 'service-not-allowed') {
+            el.speechApiStatus.textContent = 'Mic blocked';
+            showNotice('Microphone permission is blocked for this site. Allow it in the browser’s site settings.');
+          } else if (err.error === 'audio-capture') {
+            el.speechApiStatus.textContent = 'No mic audio';
+            showNotice('Speech recognition got no audio — the mic may be in use by another app.');
+          } else if (err.error === 'network') {
+            el.speechApiStatus.textContent = 'Offline';
+            showNotice('Live draft needs internet (Chrome sends speech to Google). Try Queue Offline STT.');
+          } else if (err.error === 'language-not-supported') {
             el.speechApiStatus.textContent = `${state.speechLang} unsupported here`;
             showNotice(`This browser can't recognise ${state.speechLang}. Pick another language.`);
           } else if (err.error !== 'aborted' && err.error !== 'no-speech') {
@@ -1470,6 +1534,18 @@
             await Promise.race([endPromise, new Promise((r) => setTimeout(r, 1500))]);
           }
           state.speechRec = null;
+        }
+
+        if (state.speechOnlyCapture) {
+          state.speechOnlyCapture = false;
+          const transcript = `${state.liveFinalTranscript} ${state.liveInterimTranscript}`.trim();
+          if (!transcript) {
+            showNotice('Nothing was heard. Check the mic permission, or type your thought below.');
+            el.liveTranscriptBox.classList.add('hidden');
+            return;
+          }
+          await commitCapturedMemory({ audioBlob: null, audioMimeType: null, transcript, isAudioCapture: true });
+          return;
         }
 
         if (state.mediaRecorder && state.mediaRecorder.state !== 'inactive') {
