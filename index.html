@@ -1225,6 +1225,31 @@
         }, duration);
       }
 
+      // Quiet confirmation for notes with nothing to launch. Queued recordings get no Actions link:
+      // there is no text to act on until Whisper transcribes them.
+      function showSavedNotice(memory, duration = 3000) {
+        el.actionToast.classList.add('hidden'); // don't leave an older note's toast up
+        const queued = memory.transcriptionTier === 'queued';
+        el.systemNotice.textContent = '';
+        const msg = document.createElement('span');
+        msg.textContent = queued ? 'Saved · queued for transcription' : 'Saved';
+        el.systemNotice.appendChild(msg);
+        if (!queued) {
+          const link = document.createElement('button');
+          link.type = 'button';
+          link.className = 'ml-2 text-ev-cyan hover:underline';
+          link.textContent = 'Actions';
+          link.addEventListener('click', () => {
+            el.systemNotice.classList.add('hidden');
+            openActionToast(memory);
+          });
+          el.systemNotice.appendChild(link);
+        }
+        el.systemNotice.classList.remove('hidden');
+        clearTimeout(noticeTimeout);
+        noticeTimeout = setTimeout(() => el.systemNotice.classList.add('hidden'), duration);
+      }
+
       async function refreshMemoriesFromDb() {
         state.memories = await dbApi.getAll();
         const total = state.memories.length;
@@ -1650,8 +1675,13 @@
         await dbApi.put(memory);
         await refreshMemoriesFromDb();
 
-        // 2. Show post-capture "Verify & Launch Action" toast immediately if entities or text exist
-        openActionToast(memory);
+        // 2. Only interrupt with the "Verify & Launch Action" toast when there is something to launch
+        //    (a place for Maps/Waze or a time for an .ics alarm). Otherwise confirm with a short
+        //    "Saved" notice that fades, so capture stays fast.
+        const hasAction = tier !== 'queued'
+          && ((entities.places || []).length > 0 || (entities.times || []).length > 0);
+        if (hasAction) openActionToast(memory);
+        else showSavedNotice(memory);
 
         // 3. Defer graph linking asynchronously so UI stays instant
         setTimeout(async () => {
@@ -1667,6 +1697,9 @@
       function openActionToast(memory) {
         const ents = memory.entities || { places: [], times: [], contacts: [], keywords: [] };
         state.toastMemoryId = memory.id;
+        // A previous note's "Saved · Actions" notice would point at the wrong note.
+        clearTimeout(noticeTimeout);
+        el.systemNotice.classList.add('hidden');
 
         el.toastTierTag.textContent = memory.transcriptionTier;
         el.toastTranscriptPreview.textContent = memory.transcript;
