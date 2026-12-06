@@ -152,6 +152,7 @@ echovault/
   - `#FBBF24` Amber: time/alarm actions, Contact hubs, queued/Whisper states.
   - `#A78BFA` Purple: Topic hubs and 1-hop badges.
   - `#34D399` Emerald: memory nodes and synced/ready indicators.
+- **Don't centre animated elements with Tailwind `translate`:** `.drawer-enter` animates `transform`, which overrides `-translate-x-1/2`. Use `inset-x-* mx-auto` instead.
 - **Secure context:** mic and Service Workers need `localhost` or `https://`. Do not test from `file://` or a plain-http LAN IP.
 - **Android:** one microphone cannot feed both `MediaRecorder` and `SpeechRecognition`. Instant Draft on Android is speech-only (no audio blob); Queue mode records audio.
 
@@ -206,6 +207,7 @@ Each is a GitHub issue labelled `P1`/`P2`/`P3`; close it with "Fixes #N" in the 
 | KI-8 (#14) | Contacts need a trigger word ("kepada Farid" is missed) | `contactVerbsRe` |
 | KI-9 (#15) | Search matches inside words ("ali" matches "quality") | `hybridSearchMemories` |
 | KI-10 (#16) | No delete in the UI | — |
+| KI-11 (#22) | Toast centring (`-translate-x-1/2`) is cancelled by the `slideUp` animation's `transform`, so on phones the toast runs off the right edge. Fixed in PR #23 (with KI-2) | `#actionToast` classes, `.drawer-enter` |
 
 ---
 
