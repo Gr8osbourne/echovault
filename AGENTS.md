@@ -80,7 +80,9 @@ All compute, speech-to-text, embeddings, and storage must execute **100% client-
 [3. RECALL & ACTION ROUTER]
   Ask (voice or text) -> hybrid score = phrase +2.5, token +1.0, entity +2.2/+1.1, + 1.4 x warmth
                       -> 1-hop neighbours added with a "1-Hop: <shared terms>" badge
-  Notes drawer        -> Timeline (by capture day) / Agenda (by parsed event time, Upcoming + Past)
+  Notes drawer        -> Today (focus checklist) / Timeline (by capture day) / Agenda (by event time)
+  Today               -> Today (timed today) + Carried over (last 7 days, no "overdue") + On your mind
+                         (untimed, last 48h, top 3) + Done today; checkbox sets doneAt; rolls over at midnight
   Memory Web          -> Place / Contact / Topic hubs + memory nodes; tap a node to recall
   Any card action (play, read aloud, maps, .ics, WhatsApp, verify) -> warmth +0.18 (max 2.0)
 ```
@@ -122,7 +124,7 @@ echovault/
 │       ├── captureStage.ts       # Orb, live draft box, quick text
 │       ├── actionToast.ts        # Inline-editable confidence toast
 │       ├── recallDrawer.ts       # Search sheet & memory cards
-│       ├── notesDrawer.ts        # Timeline + Agenda
+│       ├── notesDrawer.ts        # Today + Timeline + Agenda
 │       └── brainGraphCanvas.ts   # Force-directed hub graph
 ├── package.json
 ├── tsconfig.json
@@ -138,7 +140,7 @@ echovault/
 2. **Non-Blocking Audio-First Capture:** Saving to IndexedDB must never wait on transcription, network requests, or embedding generation.
 3. **"No-Wall" Home UI:** No list of past notes on the main screen. Keep it to the top bar, central orb and bottom "Ask" dock. Lists live in the Recall and Notes drawers.
 4. **Confidence + Inline Edit Guardrail on Actions:** Always show detected Places and Times in editable inputs before launching Maps, Waze or `.ics`. Edits are saved back to the memory's entities.
-5. **Graceful Decay (Rank, Never Delete):** Never silently delete memories or show "overdue" badges. Use `effectiveWarmth` for ranking only.
+5. **Graceful Decay (Rank, Never Delete):** Never silently delete memories or show "overdue" badges. Use `effectiveWarmth` for ranking only. Unfinished Today items "carry over" quietly; never shame the user.
 6. **Bilingual by default:** Every parser, stopword list and transcription change must keep working for Malay, English and mixed sentences. Default speech language is `ms-MY` on Malaysian time zones.
 7. **Strict Scope Privacy for Cloud Sync:** Use only `https://www.googleapis.com/auth/drive.file`.
 
@@ -168,6 +170,7 @@ echovault/
 - Hybrid recall (keyword + entity + warmth + 1-hop), voice Ask, Read Aloud, Play/Stop audio (one clip at a time, stops when a drawer closes).
 - Warmth decay and boost.
 - Notes drawer: Timeline and Agenda.
+- **Today** tab (PR #21): daily focus checklist with `doneAt` checkboxes (Today + Agenda), Notes badge count, midnight rollover, and a repeating 7:00 AM `.ics` reminder.
 - Memory Web canvas graph with hubs, pan, wheel/button zoom and tap-to-recall.
 - **Real on-device Whisper** (tiny/base/small picker) for Upgrade Queued and per-card Transcribe / Re-transcribe, with manual-typing fallback when the model cannot load.
 - `+ Demo` seed data and `Sync JSON` export of `brain_index.json` (metadata only, no audio).
@@ -189,25 +192,27 @@ https://claude.ai/artifact/PPxT5GhFfYFgmCaubA5y3S
 Quick start: `python3 -m http.server 8080` (or `npx serve .`) and open `http://localhost:8080`. Reset with DevTools → Application → Clear site data.
 
 ### Known issues (from the test plan)
+Each is a GitHub issue labelled `P1`/`P2`/`P3`; close it with "Fixes #N" in the PR. A daily 7:40 AM MYT scheduled task reads open PRs and issues and sends Rafff a focus checklist, so keep labels accurate.
+
 | ID | Issue | Where |
 | --- | --- | --- |
-| KI-1 | Venue regex is case-insensitive and also captures the word before the venue ("at Blue Bottle Coffee") → duplicate places and graph hubs | `extractEntities` → `venueRe` |
-| KI-2 | Action toast (z-30) opens behind the Recall/Notes drawers (z-40) from card Maps / .ics / Verify buttons | `actionToast`, `buildMemoryCard` |
-| KI-3 | Demo data never reaches the 0.12 link threshold → no 1-hop badges or dashed edges in the demo | `rebuildAllGraphLinks` |
-| KI-4 | Times without am/pm or a Malay time word ("at 3") are not extracted | `timePatterns` |
-| KI-5 | Graph hint says "Pinch to zoom" but pinch is not implemented | canvas pointer handlers |
-| KI-6 | Esc does not close the Notes drawer | global `keydown` handler |
-| KI-7 | `.ics` file name uses the UTC date | `downloadIcsReminder` |
-| KI-8 | Contacts need a trigger word ("kepada Farid" is missed) | `contactVerbsRe` |
-| KI-9 | Search matches inside words ("ali" matches "quality") | `hybridSearchMemories` |
-| KI-10 | No delete in the UI | — |
+| KI-1 (#7) | Venue regex is case-insensitive and also captures the word before the venue ("at Blue Bottle Coffee") → duplicate places and graph hubs | `extractEntities` → `venueRe` |
+| KI-2 (#8) | Action toast (z-30) opens behind the Recall/Notes drawers (z-40) from card Maps / .ics / Verify buttons | `actionToast`, `buildMemoryCard` |
+| KI-3 (#9) | Demo data never reaches the 0.12 link threshold → no 1-hop badges or dashed edges in the demo | `rebuildAllGraphLinks` |
+| KI-4 (#10) | Times without am/pm or a Malay time word ("at 3") are not extracted | `timePatterns` |
+| KI-5 (#11) | Graph hint says "Pinch to zoom" but pinch is not implemented | canvas pointer handlers |
+| KI-6 (#12) | Esc does not close the Notes drawer | global `keydown` handler |
+| KI-7 (#13) | `.ics` file name uses the UTC date | `downloadIcsReminder` |
+| KI-8 (#14) | Contacts need a trigger word ("kepada Farid" is missed) | `contactVerbsRe` |
+| KI-9 (#15) | Search matches inside words ("ali" matches "quality") | `hybridSearchMemories` |
+| KI-10 (#16) | No delete in the UI | — |
 
 ---
 
 ## 7. Immediate Next Steps
 
-1. **Fix KI-1 and KI-2** (small, user-visible): make the venue prefix words case-sensitive or strip leading prepositions/verbs; raise the toast above the drawers or close the drawer before opening it.
-2. **Scaffold the modular Vite + TypeScript PWA** following Section 3, preserving all current UI and behaviour; add `manifest.json` (with `share_target`) and a Service Worker so the app and cached Whisper model work fully offline.
-3. **Add MiniLM embeddings** to the AI worker and blend cosine similarity (> 0.65) with entity links in `memoryGraph.ts`.
-4. **Implement Google Drive BYOD sync** (`drive.file`): create `/EchoVault/` and `/EchoVault/audio/`, append/merge `brain_index.json` and audio files, and show per-note `syncState` badges (`local`, `syncing`, `synced`).
-5. **Harden parsing** with `compromise` or a better date parser for relative times, while keeping the Malay rules.
+1. **Fix KI-1 (#7) and KI-2 (#8)** (small, user-visible): make the venue prefix words case-sensitive or strip leading prepositions/verbs; raise the toast above the drawers or close the drawer before opening it.
+2. **Scaffold the modular Vite (#17) + TypeScript PWA** following Section 3, preserving all current UI and behaviour; add `manifest.json` (with `share_target`) and a Service Worker so the app and cached Whisper model work fully offline.
+3. **Add MiniLM embeddings (#18)** to the AI worker and blend cosine similarity (> 0.65) with entity links in `memoryGraph.ts`.
+4. **Implement Google Drive BYOD sync (#19)** (`drive.file`): create `/EchoVault/` and `/EchoVault/audio/`, append/merge `brain_index.json` and audio files, and show per-note `syncState` badges (`local`, `syncing`, `synced`).
+5. **Harden parsing (#20)** with `compromise` or a better date parser for relative times, while keeping the Malay rules.
