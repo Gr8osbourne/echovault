@@ -764,7 +764,18 @@
         }
         const venueRe = /\b([A-Za-z0-9'&-]+(?:\s+[A-Za-z0-9'&-]+){0,2}\s+(?:Cafe|Coffee|Office|Station|Airport|Hospital|Clinic|Gym|Mall|Park|Street|St|Ave|Avenue|Road|Rd|Studio|Market|Hotel|Restaurant|Library|Bistro|Lab|HQ))\b/gi;
         while ((match = venueRe.exec(raw)) !== null) {
-          places.push(match[1].trim());
+          // The regex is case-insensitive and grabs up to 3 words before the venue type, so it can
+          // swallow "at", "Go to", "adapters near"... Keep only the venue name: cut after the last
+          // function word (at/to/near/by/di/ke...), then drop lowercase lead-ins before a capitalised name.
+          const words = match[1].trim().split(/\s+/);
+          const suffix = words.pop();
+          let cut = 0;
+          words.forEach((w, i) => { if (STOPWORDS.has(w.toLowerCase())) cut = i + 1; });
+          let name = words.slice(cut);
+          if (name.some((w) => /^[A-Z0-9]/.test(w))) {
+            while (name.length && !/^[A-Z0-9]/.test(name[0])) name.shift();
+          }
+          if (name.length) places.push([...name, suffix].join(' '));
         }
         // Malay venues put the type first: "Jalan Ampang", "Kedai Kopi Ah Seng", "Masjid Jamek".
         const malayVenueRe = /\b((?:Jalan|Jln|Lorong|Kedai(?:\s+Kopi|\s+Makan)?|Restoran|Kafe|Pasar(?:\s+Raya|\s+Malam)?|Masjid|Surau|Stesen|Pejabat|Taman|Bandar|Klinik|Hospital|Wisma|Menara|Plaza|Mamak|Medan|Pusat|Dewan|Sekolah|Universiti|Lapangan\s+Terbang)\s+[A-Za-z0-9'&-]+(?:\s+[A-Z][A-Za-z0-9'&-]+){0,2})/gi;
