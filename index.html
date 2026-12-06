@@ -118,7 +118,20 @@
       from { transform: translateY(20px); opacity: 0; }
       to { transform: translateY(0); opacity: 1; }
     }
-  </style>
+      /* Capture stage: centre when it fits, scroll (never clip the orb) when it doesn't.
+       Short screens (phones in landscape) also get a smaller orb and tighter spacing. */
+    #captureStage { justify-content: safe center; overflow-y: auto; }
+    @media (max-height: 520px) {
+      #captureStage { padding-bottom: 6.5rem; }
+      #captureStatusWrap { margin-bottom: 0.75rem; }
+      #captureOrbBtn { width: 5.5rem; height: 5.5rem; gap: 0.25rem; }
+      #orbPulseOuter { width: 7.5rem; height: 7.5rem; }
+      #orbPulseInner { width: 6.5rem; height: 6.5rem; }
+      #orbMicIcon { width: 1.75rem; height: 1.75rem; }
+      #orbStopIcon { width: 1.5rem; height: 1.5rem; }
+      #liveTranscriptBox, #quickTextForm { margin-top: 0.75rem; }
+    }
+</style>
 </head>
 
 <body style="height: 100vh; height: 100dvh;" class="flex flex-col overflow-hidden select-none bg-ev-bg text-ev-text">
@@ -245,14 +258,14 @@
   </header>
 
   <!-- ==================== 2. MINIMAL "NO-WALL" CAPTURE CANVAS ==================== -->
-  <main class="relative flex-1 flex flex-col items-center justify-center px-4 pb-28 overflow-hidden">
+  <main id="captureStage" class="relative flex-1 flex flex-col items-center justify-center px-4 pb-28 overflow-x-hidden">
     <!-- Subtle radial ambient backdrop -->
     <div id="ambientBackdrop" class="pointer-events-none absolute inset-0 opacity-30 transition-opacity duration-500"
       style="background: radial-gradient(circle at 50% 45%, rgba(56, 189, 248, 0.08) 0%, transparent 60%);">
     </div>
 
     <!-- Capture Status Label -->
-    <div class="z-10 mb-6 text-center space-y-1.5">
+    <div id="captureStatusWrap" class="z-10 mb-6 text-center space-y-1.5">
       <div id="captureStatusPill" class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-ev-surface border border-ev-border text-xs font-mono text-ev-muted">
         <span id="captureStatusDot" class="w-2 h-2 rounded-full bg-ev-muted/60"></span>
         <span id="captureStatusText">Tap orb to capture a thought</span>
