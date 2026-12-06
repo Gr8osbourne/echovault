@@ -121,14 +121,38 @@
       /* Capture stage: centre when it fits, scroll (never clip the orb) when it doesn't.
        Short screens (phones in landscape) also get a smaller orb and tighter spacing. */
     #captureStage { justify-content: safe center; overflow-y: auto; }
-    @media (max-height: 520px) {
-      #captureStage { padding-bottom: 6.5rem; }
+    /* Short screens (a phone held sideways): two columns. The orb sits on the left and the
+       status, Live Draft box and quick-text box stack on the right, so nothing ends up behind
+       the Ask bar while recording. */
+    @media (max-height: 520px) and (min-width: 560px) {
+      #captureStage {
+        display: grid;
+        grid-template-columns: auto minmax(0, 26rem);
+        grid-template-areas: "orb status" "orb draft" "orb form" "orb notice";
+        align-content: safe center;
+        justify-content: center;
+        column-gap: 3rem;
+        padding-top: 0.75rem;
+        padding-bottom: 1rem; /* the Ask bar sits below this area already */
+      }
+      #orbWrap { grid-area: orb; align-self: center; margin: 0; }
+      #captureStatusWrap { grid-area: status; text-align: left; margin: 0 0 0.5rem; display: flex; align-items: center; gap: 0.75rem; }
+      #captureStatusWrap > * { margin: 0 !important; }
+      #liveTranscriptBox { grid-area: draft; margin: 0 0 0.5rem; max-width: none; padding: 0.5rem 0.75rem; }
+      #liveTranscriptText { max-height: 3.2rem; overflow-y: auto; }
+      #quickTextForm { grid-area: form; margin: 0; max-width: none; }
+      #systemNotice { grid-area: notice; justify-self: start; }
+      #captureOrbBtn { width: 6.5rem; height: 6.5rem; gap: 0.25rem; }
+      #orbPulseOuter { width: 9rem; height: 9rem; }
+      #orbPulseInner { width: 7.75rem; height: 7.75rem; }
+    }
+    /* Short and narrow (rare): one column, smaller orb. */
+    @media (max-height: 520px) and (max-width: 559px) {
+      #captureStage { padding-bottom: 1rem; }
       #captureStatusWrap { margin-bottom: 0.75rem; }
       #captureOrbBtn { width: 5.5rem; height: 5.5rem; gap: 0.25rem; }
       #orbPulseOuter { width: 7.5rem; height: 7.5rem; }
       #orbPulseInner { width: 6.5rem; height: 6.5rem; }
-      #orbMicIcon { width: 1.75rem; height: 1.75rem; }
-      #orbStopIcon { width: 1.5rem; height: 1.5rem; }
       #liveTranscriptBox, #quickTextForm { margin-top: 0.75rem; }
     }
 </style>
@@ -274,7 +298,7 @@
     </div>
 
     <!-- Central Recording Orb + Reactive Pulse Rings -->
-    <div class="relative z-10 flex items-center justify-center my-2">
+    <div id="orbWrap" class="relative z-10 flex items-center justify-center my-2">
       <!-- Web Audio Reactive Outer Ring -->
       <div
         id="orbPulseOuter"
