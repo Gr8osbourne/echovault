@@ -196,7 +196,7 @@
           + Demo
         </button>
 
-        <!-- Notes: Timeline (by capture day) + Agenda (by event time) -->
+        <!-- Notes: Today (focus checklist) + Timeline (by capture day) + Agenda (by event time) -->
         <button
           id="openNotesBtn"
           type="button"
@@ -207,6 +207,7 @@
             <path d="M16 2v4M8 2v4M3 10h18" />
           </svg>
           <span>Notes</span>
+          <span id="notesTodayBadge" title="Open items for today" class="hidden font-mono text-[10px] px-1.5 rounded-full bg-ev-cyan/20 text-ev-cyan"></span>
         </button>
 
         <!-- Brain Graph Web -->
@@ -482,6 +483,7 @@
     <div class="w-full sm:max-w-2xl h-[88dvh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-ev-bg border border-ev-border shadow-2xl drawer-enter overflow-hidden">
       <div class="shrink-0 px-4 py-3 border-b border-ev-border bg-ev-surface/80 flex items-center justify-between gap-3">
         <div class="flex items-center gap-1 p-1 rounded-xl bg-ev-bg border border-ev-border" role="tablist">
+          <button id="notesTabToday" type="button" role="tab" class="notes-tab px-3 py-1.5 rounded-lg text-xs font-medium transition">Today</button>
           <button id="notesTabTimeline" type="button" role="tab" class="notes-tab px-3 py-1.5 rounded-lg text-xs font-medium transition">Timeline</button>
           <button id="notesTabAgenda" type="button" role="tab" class="notes-tab px-3 py-1.5 rounded-lg text-xs font-medium transition">Agenda</button>
         </div>
@@ -1114,7 +1116,8 @@
         speechEndPromise: null,
         speechOnlyCapture: false,
         activePlayingId: null,
-        notesTab: 'timeline', // 'timeline' | 'agenda'
+        notesTab: 'today', // 'today' | 'timeline' | 'agenda'
+        midnightTimer: null,
         whisperModel: 'onnx-community/whisper-base',
         whisperBusy: false,
         speechPulseTimeout: null,
@@ -1145,6 +1148,8 @@
         upgradeQueuedLabel: document.getElementById('upgradeQueuedLabel'),
         openNotesBtn: document.getElementById('openNotesBtn'),
         notesDrawer: document.getElementById('notesDrawer'),
+        notesTabToday: document.getElementById('notesTabToday'),
+        notesTodayBadge: document.getElementById('notesTodayBadge'),
         notesTabTimeline: document.getElementById('notesTabTimeline'),
         notesTabAgenda: document.getElementById('notesTabAgenda'),
         notesSubtitle: document.getElementById('notesSubtitle'),
@@ -1228,6 +1233,7 @@
         el.memoryCountBadge.textContent = `${total} ${total === 1 ? 'memory' : 'memories'}`;
 
         if (el.notesDrawer && !el.notesDrawer.classList.contains('hidden')) renderNotes();
+        updateTodayBadge();
 
         const queuedCount = state.memories.filter((m) => m.transcriptionTier === 'queued').length;
         if (queuedCount > 0) {
@@ -1765,7 +1771,7 @@
         window.speechSynthesis.speak(utter);
       }
 
-      function buildMemoryCard(memory, { via1Hop = false, hopReason = '', headerPrefix = '' } = {}) {
+      function buildMemoryCard(memory, { via1Hop = false, hopReason = '', headerPrefix = '', checkable = false } = {}) {
         const effWarmth = computeEffectiveWarmth(memory);
         const warmthPct = Math.min(100, Math.round(effWarmth * 100));
         const ents = memory.entities || { places: [], times: [], contacts: [], keywords: [] };
@@ -1792,11 +1798,29 @@
         `;
         card.appendChild(header);
 
-        // Transcript text
+        // Transcript text (with a done checkbox in Today / Agenda)
         const body = document.createElement('p');
-        body.className = 'text-sm text-ev-text leading-relaxed';
+        const isDone = Boolean(memory.doneAt);
+        body.className = `text-sm leading-relaxed ${isDone ? 'text-ev-muted line-through' : 'text-ev-text'}`;
         body.textContent = memory.transcript;
-        card.appendChild(body);
+        if (checkable) {
+          const row = document.createElement('div');
+          row.className = 'flex items-start gap-2.5';
+          const box = document.createElement('button');
+          box.type = 'button';
+          box.setAttribute('role', 'checkbox');
+          box.setAttribute('aria-checked', String(isDone));
+          box.setAttribute('aria-label', isDone ? 'Mark as not done' : 'Mark as done');
+          box.dataset.doneId = memory.id;
+          box.className = `mt-0.5 w-5 h-5 shrink-0 rounded-md border flex items-center justify-center transition ${isDone ? 'bg-ev-emerald/20 border-ev-emerald text-ev-emerald' : 'border-ev-muted/50 hover:border-ev-emerald text-transparent'}`;
+          box.innerHTML = '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12l5 5L20 7"/></svg>';
+          box.addEventListener('click', () => setMemoryDone(memory.id, !isDone));
+          row.appendChild(box);
+          row.appendChild(body);
+          card.appendChild(row);
+        } else {
+          card.appendChild(body);
+        }
 
         // Entity pills
         const tagsRow = document.createElement('div');
@@ -1918,6 +1942,163 @@
         el.notesList.appendChild(empty);
       }
 
+      /* ---------- Today: a gentle daily focus checklist ----------
+       * Today        = notes whose time phrase lands today (by time), not done.
+       * Carried over = not-done notes whose time was in the last 7 days. Quiet grey, never "overdue".
+       * On your mind = recent (48h) notes with no time, top 3 by warmth.
+       * Done today   = ticked today. Ticked items leave the list after midnight.
+       * The list is recomputed on every render, so it rolls over at local midnight by itself. */
+      const CARRY_OVER_DAYS = 7;
+      const ON_MIND_HOURS = 48;
+      const ON_MIND_LIMIT = 3;
+
+      function computeTodayBuckets(now = new Date()) {
+        const todayStart = startOfDay(now).getTime();
+        const tomorrowStart = todayStart + 86400000;
+        const carryFrom = todayStart - CARRY_OVER_DAYS * 86400000;
+        const today = [];
+        const carried = [];
+        const onMind = [];
+        const done = [];
+
+        for (const m of state.memories) {
+          if (m.doneAt) {
+            if (m.doneAt >= todayStart) done.push({ memory: m, when: memoryEventDate(m) });
+            continue;
+          }
+          const when = memoryEventDate(m);
+          if (when) {
+            const t = when.getTime();
+            if (t >= todayStart && t < tomorrowStart) today.push({ memory: m, when });
+            else if (t >= carryFrom && t < todayStart) carried.push({ memory: m, when });
+          } else if (
+            m.transcriptionTier !== 'queued'
+            && (now.getTime() - (m.createdAt || 0)) <= ON_MIND_HOURS * 3600000
+          ) {
+            onMind.push({ memory: m, when: null });
+          }
+        }
+
+        today.sort((a, b) => a.when - b.when);
+        carried.sort((a, b) => b.when - a.when);
+        onMind.sort((a, b) => computeEffectiveWarmth(b.memory) - computeEffectiveWarmth(a.memory));
+        done.sort((a, b) => b.memory.doneAt - a.memory.doneAt);
+        return { today, carried, onMind: onMind.slice(0, ON_MIND_LIMIT), done };
+      }
+
+      function updateTodayBadge() {
+        if (!el.notesTodayBadge) return;
+        const { today, carried } = computeTodayBuckets();
+        const open = today.length + carried.length;
+        el.notesTodayBadge.textContent = String(open);
+        el.notesTodayBadge.classList.toggle('hidden', open === 0);
+      }
+
+      async function setMemoryDone(id, done) {
+        const mem = await dbApi.get(id);
+        if (!mem) return;
+        mem.doneAt = done ? Date.now() : null;
+        await dbApi.put(mem);
+        await refreshMemoriesFromDb();
+      }
+
+      // Re-render once the date changes, so "Today" really is today. Phones pause timers while
+      // the tab sleeps, so also refresh whenever the page becomes visible again.
+      function scheduleMidnightRollover() {
+        clearTimeout(state.midnightTimer);
+        const now = new Date();
+        const next = startOfDay(now).getTime() + 86400000 + 1000;
+        state.midnightTimer = setTimeout(async () => {
+          await refreshMemoriesFromDb();
+          scheduleMidnightRollover();
+        }, Math.max(1000, next - now.getTime()));
+      }
+
+      function icsLocalFloating(date) {
+        const p = (n) => String(n).padStart(2, '0');
+        return `${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}T${p(date.getHours())}${p(date.getMinutes())}00`;
+      }
+
+      // A repeating 7:00 AM calendar alarm that brings the user back to Today. No server and no
+      // push service: the phone's own calendar does the nudging. Floating time = 7:00 wherever they are.
+      function downloadDailyReminderIcs() {
+        const start = new Date();
+        start.setHours(7, 0, 0, 0);
+        if (start.getTime() <= Date.now()) start.setDate(start.getDate() + 1);
+        const end = new Date(start.getTime() + 10 * 60000);
+        const appUrl = `${location.origin}${location.pathname}`;
+        const summary = escapeIcsText('EchoVault: today’s focus');
+        const desc = escapeIcsText(`Open EchoVault, then Notes > Today, and pick what to do first.\n${appUrl}`);
+        const ics = [
+          'BEGIN:VCALENDAR',
+          'VERSION:2.0',
+          'PRODID:-//EchoVault//Local Memory Router v2.1//EN',
+          'CALSCALE:GREGORIAN',
+          'METHOD:PUBLISH',
+          'BEGIN:VEVENT',
+          'UID:echovault-daily-focus@local',
+          `DTSTAMP:${toIcsUtcString(new Date())}`,
+          `DTSTART:${icsLocalFloating(start)}`,
+          `DTEND:${icsLocalFloating(end)}`,
+          'RRULE:FREQ=DAILY',
+          `SUMMARY:${summary}`,
+          `DESCRIPTION:${desc}`,
+          `URL:${appUrl}`,
+          'BEGIN:VALARM',
+          'ACTION:DISPLAY',
+          `DESCRIPTION:${summary}`,
+          'TRIGGER:-PT0M',
+          'END:VALARM',
+          'END:VEVENT',
+          'END:VCALENDAR'
+        ].join('\r\n');
+        const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'echovault-daily-focus.ics';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        try { localStorage.setItem('echovault.dailyReminderAdded', '1'); } catch (_) {}
+        showNotice('Daily 7:00 AM reminder downloaded. Open it to add it to your calendar.');
+        if (state.notesTab === 'today' && !el.notesDrawer.classList.contains('hidden')) renderNotes();
+      }
+
+      function renderToday() {
+        const now = new Date();
+        el.notesSubtitle.textContent = `${now.toLocaleDateString('en-MY', { weekday: 'long', day: 'numeric', month: 'long' })}. Tick things off; anything unfinished quietly carries over.`;
+
+        let reminderAdded = false;
+        try { reminderAdded = localStorage.getItem('echovault.dailyReminderAdded') === '1'; } catch (_) {}
+        const reminderRow = document.createElement('div');
+        reminderRow.className = 'pt-3 flex items-center justify-between gap-2 text-[11px] text-ev-muted';
+        reminderRow.innerHTML = `<span>${reminderAdded ? 'Morning reminder added to your calendar.' : 'Get a nudge to check this list every morning.'}</span>`;
+        reminderRow.appendChild(makeActionBtn(
+          reminderAdded ? 'Download 7:00 AM reminder again' : '⏰ Add 7:00 AM daily reminder',
+          'shrink-0 bg-ev-amber/10 hover:bg-ev-amber/20 text-ev-amber border-ev-amber/25',
+          downloadDailyReminderIcs
+        ));
+        el.notesList.appendChild(reminderRow);
+
+        const { today, carried, onMind, done } = computeTodayBuckets(now);
+        const timed = (x) => buildMemoryCard(x.memory, { headerPrefix: `⏰ ${clockLabel(x.when)}`, checkable: true });
+        const dated = (x) => buildMemoryCard(x.memory, { headerPrefix: `${dayHeading(x.when)} ${clockLabel(x.when)}`, checkable: true });
+        const plain = (x) => buildMemoryCard(x.memory, { checkable: true });
+
+        if (!today.length && !carried.length && !onMind.length && !done.length) {
+          renderNotesEmpty('<p>Nothing on today.</p><p class="text-xs">Say something with a time, e.g. <span class="font-mono text-ev-text">"esok pukul 3 petang jumpa Ali"</span>, and it lands here on the day.</p>');
+          return;
+        }
+
+        if (today.length) appendDayGroup('Today', today.length, today.map(timed));
+        else renderNotesEmpty('<p class="text-xs">Nothing scheduled for today.</p>');
+        if (carried.length) appendDayGroup('Carried over', carried.length, carried.map(dated), { muted: true });
+        if (onMind.length) appendDayGroup('On your mind', onMind.length, onMind.map(plain), { muted: true });
+        if (done.length) appendDayGroup('Done today', done.length, done.map((x) => (x.when ? timed(x) : plain(x))), { muted: true });
+      }
+
       function renderTimeline() {
         el.notesSubtitle.textContent = 'Every note, grouped by the day you captured it. Newest first.';
         const items = [...state.memories].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -1943,7 +2124,7 @@
         const upcoming = dated.filter((x) => x.when.getTime() >= todayStart).sort((a, b) => a.when - b.when);
         const past = dated.filter((x) => x.when.getTime() < todayStart).sort((a, b) => b.when - a.when);
 
-        const card = (x) => buildMemoryCard(x.memory, { headerPrefix: `⏰ ${clockLabel(x.when)}` });
+        const card = (x) => buildMemoryCard(x.memory, { headerPrefix: `⏰ ${clockLabel(x.when)}`, checkable: true });
         if (!upcoming.length) renderNotesEmpty('<p class="text-xs">Nothing coming up.</p>');
         groupByDay(upcoming, (x) => x.when).forEach((xs, key) => appendDayGroup(dayHeading(key), xs.length, xs.map(card)));
 
@@ -1957,8 +2138,9 @@
       }
 
       function renderNotes() {
-        const isTimeline = state.notesTab === 'timeline';
-        [[el.notesTabTimeline, isTimeline], [el.notesTabAgenda, !isTimeline]].forEach(([btn, active]) => {
+        const tab = state.notesTab;
+        [[el.notesTabToday, 'today'], [el.notesTabTimeline, 'timeline'], [el.notesTabAgenda, 'agenda']].forEach(([btn, name]) => {
+          const active = tab === name;
           btn.setAttribute('aria-selected', String(active));
           btn.classList.toggle('bg-ev-cyan/15', active);
           btn.classList.toggle('text-ev-cyan', active);
@@ -1966,7 +2148,8 @@
         });
         const scrollTop = el.notesList.scrollTop;
         el.notesList.innerHTML = '';
-        if (isTimeline) renderTimeline();
+        if (tab === 'today') renderToday();
+        else if (tab === 'timeline') renderTimeline();
         else renderAgenda();
         el.notesList.scrollTop = scrollTop;
       }
@@ -2714,6 +2897,7 @@
             links: m.links,
             warmth: m.warmth,
             effectiveWarmth: computeEffectiveWarmth(m, now),
+            doneAt: m.doneAt || null,
             hasAudio: Boolean(m.audioBlob),
             audioMimeType: m.audioMimeType || null,
             audioBytes: m.audioBlob ? m.audioBlob.size : 0,
@@ -2856,6 +3040,7 @@
           el.notesDrawer.classList.add('hidden');
         }
       });
+      el.notesTabToday.addEventListener('click', () => { state.notesTab = 'today'; el.notesList.scrollTop = 0; renderNotes(); });
       el.notesTabTimeline.addEventListener('click', () => { state.notesTab = 'timeline'; el.notesList.scrollTop = 0; renderNotes(); });
       el.notesTabAgenda.addEventListener('click', () => { state.notesTab = 'agenda'; el.notesList.scrollTop = 0; renderNotes(); });
       el.closeGraphBtn.addEventListener('click', () => {
@@ -2969,6 +3154,13 @@
         try {
           await dbApi.init();
           await refreshMemoriesFromDb();
+          scheduleMidnightRollover();
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+              refreshMemoriesFromDb();
+              scheduleMidnightRollover();
+            }
+          });
         } catch (err) {
           console.error('IndexedDB init failed:', err);
           showNotice('IndexedDB initialization failed in this browser context.');
