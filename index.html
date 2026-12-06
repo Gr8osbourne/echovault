@@ -1082,9 +1082,10 @@
         if (txt.includes('morning')) target.setHours(9, 0, 0, 0);
         else if (txt.includes('afternoon')) target.setHours(14, 0, 0, 0);
         else if (txt.includes('evening') || txt.includes('tonight')) target.setHours(19, 0, 0, 0);
-        // A day with no clock ("esok", "Friday") means that day: 9:00 AM. Using "the next hour"
-        // here pushed "esok" said at 11 PM past midnight into the day after tomorrow.
-        else if (shiftedDay) target.setHours(9, 0, 0, 0);
+        // A day with no clock ("esok", "Friday") means that day at 7:00 AM: an early-morning
+        // reminder. Using "the next hour" here pushed "esok" said at 11 PM past midnight into the
+        // day after tomorrow.
+        else if (shiftedDay) target.setHours(7, 0, 0, 0);
         else target.setHours(now.getHours() + 1, 0, 0, 0);
 
         return target;
