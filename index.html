@@ -1480,6 +1480,9 @@
       }
 
       async function startRecording() {
+        // A toast or notice left over from the previous note would sit on top of the Live Draft box.
+        el.actionToast.classList.add('hidden');
+        el.systemNotice.classList.add('hidden');
         if (shouldUseSpeechOnlyCapture()) {
           startSpeechOnlyCapture();
           return;
