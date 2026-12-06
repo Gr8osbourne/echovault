@@ -667,7 +667,9 @@
         'macam', 'sebab', 'jumpa', 'telefon', 'mesej', 'tanya', 'ingat', 'ingatkan', 'tolong',
         'pergi', 'balik', 'buat', 'semua', 'sikit', 'isnin', 'selasa', 'rabu', 'khamis', 'jumaat',
         'sabtu', 'ahad', 'beritahu', 'bagitau', 'hubungi', 'meh', 'lor', 'wei', 'okay', 'ok', 'pasal',
-        'encik', 'puan', 'cik', 'dato', 'datuk', 'tuan', 'kak', 'abang', 'bang', 'adik'
+        'encik', 'puan', 'cik', 'dato', 'datuk', 'tuan', 'kak', 'abang', 'bang', 'adik',
+        'besok', 'ni', 'ya', 'je', 'jom', 'tengahari', 'lepas', 'selepas', 'sebelum', 'subuh',
+        'zohor', 'asar', 'maghrib', 'isyak'
       ]);
 
       const MALAY_DAY_RE = 'isnin|selasa|rabu|khamis|jumaat|sabtu|ahad';
@@ -720,7 +722,7 @@
           /\b\d{1,2}:\d{2}\s*(?:am|pm)?\b/gi,
           /\b(?:tomorrow|tonight|today\s+evening|this\s+evening|this\s+afternoon)\b/gi,
           // Bahasa Melayu
-          new RegExp(`\\b(?:esok|lusa|hari\\s+ini|malam\\s+ini|petang\\s+ini|pagi\\s+ini|(?:hari\\s+)?(?:${MALAY_DAY_RE})(?:\\s+(?:depan|ni|ini))?)(?:\\s+(?:pagi|petang|malam|tengah\\s+hari))?(?:\\s+(?:pukul|jam|pkl)\\s+\\d{1,2}(?:[:.]\\d{2})?(?:\\s*(?:am|pm|pagi|petang|malam|tengah\\s+hari))?)?\\b`, 'gi'),
+          new RegExp(`\\b(?:(?:pagi|petang|malam|tengah\\s*hari)\\s+(?:b?esok|lusa|ni|ini|nanti)|b?esok|lusa|hari\\s+ini|malam\\s+ini|petang\\s+ini|pagi\\s+ini|(?:hari\\s+)?(?:${MALAY_DAY_RE})(?:\\s+(?:depan|ni|ini))?)(?:\\s+(?:pagi|petang|malam|tengah\\s+hari))?(?:\\s+(?:pukul|jam|pkl)\\s+\\d{1,2}(?:[:.]\\d{2})?(?:\\s*(?:am|pm|pagi|petang|malam|tengah\\s+hari))?)?\\b`, 'gi'),
           /\b(?:pukul|jam|pkl)\s+\d{1,2}(?:[:.]\d{2})?(?:\s*(?:am|pm|pagi|petang|malam|tengah\s+hari))?\b/gi,
           /\bdalam\s+\d+\s+(?:minit|jam|hari)\b/gi,
           /\bminggu\s+depan\b/gi
@@ -733,6 +735,17 @@
         for (let i = times.length - 1; i >= 0; i--) {
           const t = times[i].toLowerCase();
           if (times.some((o, j) => j !== i && o.length > t.length && o.toLowerCase().includes(t))) times.splice(i, 1);
+        }
+        // A day said apart from its clock time ("besok makan ... jam 8:00 pagi", "tomorrow, lunch
+        // with Ali at 1pm") is one moment: merge the first day-only phrase with the first clock-only one.
+        const hasClock = (t) => /\d/.test(t) && !/\b(?:in|dalam)\s+\d/i.test(t);
+        const dayIdx = times.findIndex((t) => !/\d/.test(t) && !/\b(?:minggu|in\s+\d)/i.test(t));
+        const clockIdx = times.findIndex((t) => hasClock(t) && !new RegExp(`\\b(?:b?esok|lusa|today|tomorrow|tonight|ini|ni|next|this|${MALAY_DAY_RE}|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\\b`, 'i').test(t));
+        if (dayIdx !== -1 && clockIdx !== -1) {
+          const merged = `${times[dayIdx]} ${times[clockIdx]}`;
+          const keep = times.filter((_, j) => j !== dayIdx && j !== clockIdx);
+          times.length = 0;
+          times.push(merged, ...keep);
         }
 
         // 2) CONTACT extraction (case-insensitive trigger verbs, capitalized proper name)
@@ -764,15 +777,36 @@
         }
         const venueRe = /\b([A-Za-z0-9'&-]+(?:\s+[A-Za-z0-9'&-]+){0,2}\s+(?:Cafe|Coffee|Office|Station|Airport|Hospital|Clinic|Gym|Mall|Park|Street|St|Ave|Avenue|Road|Rd|Studio|Market|Hotel|Restaurant|Library|Bistro|Lab|HQ))\b/gi;
         while ((match = venueRe.exec(raw)) !== null) {
-          places.push(match[1].trim());
+          // The regex is case-insensitive and grabs up to 3 words before the venue type, so it can
+          // swallow "at", "Go to", "adapters near"... Keep only the venue name: cut after the last
+          // function word (at/to/near/by/di/ke...), then drop lowercase lead-ins before a capitalised name.
+          const words = match[1].trim().split(/\s+/);
+          const suffix = words.pop();
+          let cut = 0;
+          words.forEach((w, i) => { if (STOPWORDS.has(w.toLowerCase())) cut = i + 1; });
+          let name = words.slice(cut);
+          if (name.some((w) => /^[A-Z0-9]/.test(w))) {
+            while (name.length && !/^[A-Z0-9]/.test(name[0])) name.shift();
+          }
+          if (name.length) places.push([...name, suffix].join(' '));
         }
         // Malay venues put the type first: "Jalan Ampang", "Kedai Kopi Ah Seng", "Masjid Jamek".
-        const malayVenueRe = /\b((?:Jalan|Jln|Lorong|Kedai(?:\s+Kopi|\s+Makan)?|Restoran|Kafe|Pasar(?:\s+Raya|\s+Malam)?|Masjid|Surau|Stesen|Pejabat|Taman|Bandar|Klinik|Hospital|Wisma|Menara|Plaza|Mamak|Medan|Pusat|Dewan|Sekolah|Universiti|Lapangan\s+Terbang)\s+[A-Za-z0-9'&-]+(?:\s+[A-Z][A-Za-z0-9'&-]+){0,2})/gi;
+        const malayVenueRe = /\b((?:Jalan|Jln|Lorong|Kedai(?:\s+Kopi|\s+Makan)?|Restoran|Kafe|Pasar(?:\s+Raya|\s+Malam)?|Masjid|Surau|Stesen|Pejabat|Taman|Bandar|Klinik|Hospital|Wisma|Menara|Plaza|Mamak|Medan|Pusat|Dewan|Sekolah|Universiti|Lapangan\s+Terbang)(?:\s+[A-Za-z0-9'&.-]+){1,4})/gi;
         while ((match = malayVenueRe.exec(raw)) !== null) {
           const words = match[1].trim().split(/\s+/);
-          // Keep the venue type + first name word, then only further Capitalised words.
           const typeLen = /^(Kedai|Pasar|Lapangan)$/i.test(words[0]) && words[1] && /^(Kopi|Makan|Raya|Malam|Terbang)$/i.test(words[1]) ? 2 : 1;
-          places.push(keepCapitalizedRun(words.join(' '), typeLen + 1));
+          // Name words run until a filler/time word or a number ("kedai pak abu jam 8" -> "kedai pak abu").
+          // Speech drafts are lowercase, so case can't mark where the name ends.
+          const name = [];
+          for (const w of words.slice(typeLen)) {
+            if (STOPWORDS.has(w.toLowerCase()) || /^\d/.test(w)) break;
+            name.push(w);
+          }
+          if (!name.length) continue; // just "kedai" / "pejabat" on its own is too vague for Maps
+          // If the name is written in Capitals, stop at the first lowercase word ("Masjid Jamek lepas").
+          const capped = /^[A-Z0-9]/.test(name[0]) ? keepCapitalizedRun(name.join(' '), 1).split(' ') : name;
+          places.push([...words.slice(0, typeLen), ...capped].join(' '));
+          malayVenueRe.lastIndex = match.index + match[0].length;
         }
 
         const cleanPlaces = dedupeClean(places);
@@ -962,13 +996,14 @@
 
       // Map Malay time phrases onto the English forms parseNaturalTimeToDate already understands.
       function normalizeMalayTime(txt) {
-        let t = ` ${txt} `;
+        let t = ` ${txt} `.replace(/\btengahari\b/g, 'tengah hari');
         t = t.replace(/\bdalam\s+(\d+)\s+minit\b/g, 'in $1 minutes')
              .replace(/\bdalam\s+(\d+)\s+jam\b/g, 'in $1 hours')
              .replace(/\bdalam\s+(\d+)\s+hari\b/g, 'in $1 days')
              .replace(/\blusa\b/g, 'in 2 days')
-             .replace(/\besok\b/g, 'tomorrow')
-             .replace(/\bmalam\s+(?:ini|ni|nanti)\b/g, 'tonight')
+             .replace(/\b(pagi|petang|malam|tengah\s*hari)\s+(?:ini|ni|nanti)\b/g, 'today $1')
+             .replace(/\bb?esok\b/g, 'tomorrow')
+             .replace(/\btoday\s+malam\b/g, 'tonight')
              .replace(/\bhari\s+ini\b/g, 'today')
              .replace(/\bminggu\s+depan\b/g, 'in 7 days');
         t = t.replace(new RegExp(`\\b(?:hari\\s+)?(${MALAY_DAY_RE})\\s+depan\\b`, 'g'), (_, d) => `next ${MALAY_DAY_TO_EN[d]}`);
@@ -1005,8 +1040,10 @@
         }
 
         // Day shift
+        let shiftedDay = Boolean(relMatch && relMatch[2].toLowerCase().startsWith('d'));
         if (txt.includes('tomorrow')) {
           target.setDate(target.getDate() + 1);
+          shiftedDay = true;
         } else {
           const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
           for (let i = 0; i < weekdays.length; i++) {
@@ -1014,6 +1051,7 @@
               let delta = (i - now.getDay() + 7) % 7;
               if (delta === 0 || txt.includes('next ' + weekdays[i])) delta = delta === 0 ? 7 : delta;
               target.setDate(target.getDate() + delta);
+              shiftedDay = true;
               break;
             }
           }
@@ -1044,6 +1082,10 @@
         if (txt.includes('morning')) target.setHours(9, 0, 0, 0);
         else if (txt.includes('afternoon')) target.setHours(14, 0, 0, 0);
         else if (txt.includes('evening') || txt.includes('tonight')) target.setHours(19, 0, 0, 0);
+        // A day with no clock ("esok", "Friday") means that day at 7:00 AM: an early-morning
+        // reminder. Using "the next hour" here pushed "esok" said at 11 PM past midnight into the
+        // day after tomorrow.
+        else if (shiftedDay) target.setHours(7, 0, 0, 0);
         else target.setHours(now.getHours() + 1, 0, 0, 0);
 
         return target;
