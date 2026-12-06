@@ -212,7 +212,7 @@ Each is a GitHub issue labelled `P1`/`P2`/`P3`; close it with "Fixes #N" in the 
 ## 7. Immediate Next Steps
 
 1. **Fix KI-1 (#7) and KI-2 (#8)** (small, user-visible): make the venue prefix words case-sensitive or strip leading prepositions/verbs; raise the toast above the drawers or close the drawer before opening it.
-2. **Scaffold the modular Vite (#17) + TypeScript PWA** following Section 3, preserving all current UI and behaviour; add `manifest.json` (with `share_target`) and a Service Worker so the app and cached Whisper model work fully offline.
+2. **Scaffold the modular Vite + TypeScript PWA (#17)** following Section 3, preserving all current UI and behaviour; add `manifest.json` (with `share_target`) and a Service Worker so the app and cached Whisper model work fully offline.
 3. **Add MiniLM embeddings (#18)** to the AI worker and blend cosine similarity (> 0.65) with entity links in `memoryGraph.ts`.
 4. **Implement Google Drive BYOD sync (#19)** (`drive.file`): create `/EchoVault/` and `/EchoVault/audio/`, append/merge `brain_index.json` and audio files, and show per-note `syncState` badges (`local`, `syncing`, `synced`).
 5. **Harden parsing (#20)** with `compromise` or a better date parser for relative times, while keeping the Malay rules.
