@@ -118,7 +118,44 @@
       from { transform: translateY(20px); opacity: 0; }
       to { transform: translateY(0); opacity: 1; }
     }
-  </style>
+      /* Capture stage: centre when it fits, scroll (never clip the orb) when it doesn't.
+       Short screens (phones in landscape) also get a smaller orb and tighter spacing. */
+    #captureStage { justify-content: safe center; overflow-y: auto; }
+    /* Short screens (a phone held sideways): two columns. The orb sits on the left and the
+       status, Live Draft box and quick-text box stack on the right, so nothing ends up behind
+       the Ask bar while recording. */
+    @media (max-height: 520px) and (min-width: 560px) {
+      #captureStage {
+        display: grid;
+        grid-template-columns: auto minmax(0, 26rem);
+        grid-template-areas: "orb status" "orb draft" "orb form" "orb notice";
+        align-content: safe center;
+        justify-content: center;
+        column-gap: 3rem;
+        padding-top: 0.75rem;
+        padding-bottom: 1rem; /* the Ask bar sits below this area already */
+      }
+      #orbWrap { grid-area: orb; align-self: center; margin: 0; }
+      #captureStatusWrap { grid-area: status; text-align: left; margin: 0 0 0.5rem; display: flex; align-items: center; gap: 0.75rem; }
+      #captureStatusWrap > * { margin: 0 !important; }
+      #liveTranscriptBox { grid-area: draft; margin: 0 0 0.5rem; max-width: none; padding: 0.5rem 0.75rem; }
+      #liveTranscriptText { max-height: 3.2rem; overflow-y: auto; }
+      #quickTextForm { grid-area: form; margin: 0; max-width: none; }
+      #systemNotice { grid-area: notice; justify-self: start; }
+      #captureOrbBtn { width: 6.5rem; height: 6.5rem; gap: 0.25rem; }
+      #orbPulseOuter { width: 9rem; height: 9rem; }
+      #orbPulseInner { width: 7.75rem; height: 7.75rem; }
+    }
+    /* Short and narrow (rare): one column, smaller orb. */
+    @media (max-height: 520px) and (max-width: 559px) {
+      #captureStage { padding-bottom: 1rem; }
+      #captureStatusWrap { margin-bottom: 0.75rem; }
+      #captureOrbBtn { width: 5.5rem; height: 5.5rem; gap: 0.25rem; }
+      #orbPulseOuter { width: 7.5rem; height: 7.5rem; }
+      #orbPulseInner { width: 6.5rem; height: 6.5rem; }
+      #liveTranscriptBox, #quickTextForm { margin-top: 0.75rem; }
+    }
+</style>
 </head>
 
 <body style="height: 100vh; height: 100dvh;" class="flex flex-col overflow-hidden select-none bg-ev-bg text-ev-text">
@@ -246,14 +283,14 @@
   </header>
 
   <!-- ==================== 2. MINIMAL "NO-WALL" CAPTURE CANVAS ==================== -->
-  <main class="relative flex-1 flex flex-col items-center justify-center px-4 pb-28 overflow-hidden">
+  <main id="captureStage" class="relative flex-1 flex flex-col items-center justify-center px-4 pb-28 overflow-x-hidden">
     <!-- Subtle radial ambient backdrop -->
     <div id="ambientBackdrop" class="pointer-events-none absolute inset-0 opacity-30 transition-opacity duration-500"
       style="background: radial-gradient(circle at 50% 45%, rgba(56, 189, 248, 0.08) 0%, transparent 60%);">
     </div>
 
     <!-- Capture Status Label -->
-    <div class="z-10 mb-6 text-center space-y-1.5">
+    <div id="captureStatusWrap" class="z-10 mb-6 text-center space-y-1.5">
       <div id="captureStatusPill" class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-ev-surface border border-ev-border text-xs font-mono text-ev-muted">
         <span id="captureStatusDot" class="w-2 h-2 rounded-full bg-ev-muted/60"></span>
         <span id="captureStatusText">Tap orb to capture a thought</span>
@@ -262,7 +299,7 @@
     </div>
 
     <!-- Central Recording Orb + Reactive Pulse Rings -->
-    <div class="relative z-10 flex items-center justify-center my-2">
+    <div id="orbWrap" class="relative z-10 flex items-center justify-center my-2">
       <!-- Web Audio Reactive Outer Ring -->
       <div
         id="orbPulseOuter"
@@ -323,9 +360,12 @@
   </main>
 
   <!-- ==================== 3. POST-CAPTURE "VERIFY & LAUNCH ACTION" TOAST ==================== -->
+  <!-- Centred with inset-x + mx-auto, not translate: the slideUp animation sets `transform` and would
+       cancel a -translate-x-1/2, pushing the toast half off-screen. z-[45] keeps it above the
+       Recall/Notes drawers (z-40) and below the Memory Web modal (z-50). -->
   <div
     id="actionToast"
-    class="hidden fixed bottom-20 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-lg rounded-2xl glass-surface border border-ev-border shadow-2xl p-4 drawer-enter"
+    class="hidden fixed bottom-20 inset-x-3 mx-auto z-[45] max-w-lg max-h-[calc(100dvh-6rem)] overflow-y-auto rounded-2xl glass-surface border border-ev-border shadow-2xl p-4 drawer-enter"
   >
     <div class="flex items-start justify-between gap-3 mb-3">
       <div>
@@ -1227,6 +1267,31 @@
         }, duration);
       }
 
+      // Quiet confirmation for notes with nothing to launch. Queued recordings get no Actions link:
+      // there is no text to act on until Whisper transcribes them.
+      function showSavedNotice(memory, duration = 3000) {
+        el.actionToast.classList.add('hidden'); // don't leave an older note's toast up
+        const queued = memory.transcriptionTier === 'queued';
+        el.systemNotice.textContent = '';
+        const msg = document.createElement('span');
+        msg.textContent = queued ? 'Saved · queued for transcription' : 'Saved';
+        el.systemNotice.appendChild(msg);
+        if (!queued) {
+          const link = document.createElement('button');
+          link.type = 'button';
+          link.className = 'ml-2 text-ev-cyan hover:underline';
+          link.textContent = 'Actions';
+          link.addEventListener('click', () => {
+            el.systemNotice.classList.add('hidden');
+            openActionToast(memory);
+          });
+          el.systemNotice.appendChild(link);
+        }
+        el.systemNotice.classList.remove('hidden');
+        clearTimeout(noticeTimeout);
+        noticeTimeout = setTimeout(() => el.systemNotice.classList.add('hidden'), duration);
+      }
+
       async function refreshMemoriesFromDb() {
         state.memories = await dbApi.getAll();
         const total = state.memories.length;
@@ -1421,6 +1486,9 @@
       }
 
       async function startRecording() {
+        // A toast or notice left over from the previous note would sit on top of the Live Draft box.
+        el.actionToast.classList.add('hidden');
+        el.systemNotice.classList.add('hidden');
         if (shouldUseSpeechOnlyCapture()) {
           startSpeechOnlyCapture();
           return;
@@ -1653,8 +1721,13 @@
         await dbApi.put(memory);
         await refreshMemoriesFromDb();
 
-        // 2. Show post-capture "Verify & Launch Action" toast immediately if entities or text exist
-        openActionToast(memory);
+        // 2. Only interrupt with the "Verify & Launch Action" toast when there is something to launch
+        //    (a place for Maps/Waze or a time for an .ics alarm). Otherwise confirm with a short
+        //    "Saved" notice that fades, so capture stays fast.
+        const hasAction = tier !== 'queued'
+          && ((entities.places || []).length > 0 || (entities.times || []).length > 0);
+        if (hasAction) openActionToast(memory);
+        else showSavedNotice(memory);
 
         // 3. Defer graph linking asynchronously so UI stays instant
         setTimeout(async () => {
@@ -1670,6 +1743,9 @@
       function openActionToast(memory) {
         const ents = memory.entities || { places: [], times: [], contacts: [], keywords: [] };
         state.toastMemoryId = memory.id;
+        // A previous note's "Saved · Actions" notice would point at the wrong note.
+        clearTimeout(noticeTimeout);
+        el.systemNotice.classList.add('hidden');
 
         el.toastTierTag.textContent = memory.transcriptionTier;
         el.toastTranscriptPreview.textContent = memory.transcript;
