@@ -1,0 +1,220 @@
+# EchoVault (v2.1) — Project Handoff for AI Agents (`AGENTS.md`)
+
+> This is the single source of truth for any coding agent working on this repo.
+> `GEMINI.md` and `CLAUDE.md` only point here — edit this file, not those.
+>
+> Last updated against commit `1f89cfd` (PR #5, "Let voice-note playback be stopped").
+
+---
+
+## 1. Project Overview & Goal
+
+### What We Are Building
+**EchoVault** is a zero-cost, local-first, voice-first Personal Memory & Action Router Progressive Web App (PWA). It turns spontaneous spoken thoughts into active, automatically linked memories and one-tap device actions without requiring folders, tags, subscriptions, or paid backend servers.
+
+### Target User
+- Daily note-takers, mobile-first professionals, commuters, founders, and consultants who capture thoughts on the go.
+- Users burned out by high-maintenance "second brain" tools (Notion, Obsidian, Evernote) who want instant capture without filing overhead or overdue-task guilt.
+- Primary user speaks **mixed Bahasa Melayu / English**; capture, parsing and transcription must handle both.
+
+### Core Problem & Market Gap
+Research across note-taking apps reveals high abandonment (~77% drop-off within 3 days on mobile; ~33% annual switching) caused by:
+1. **Capture Friction vs. Thought Speed:** Slow app launches and folder decisions kill fleeting thoughts.
+2. **Collector's Fallacy & High Re-Entry Cost:** Returning after a busy week feels like facing an overdue inbox.
+3. **The "Write-Only" Graveyard:** Users dump notes and never retrieve them because passive keyword search fails when exact phrasing is forgotten.
+4. **Passive Storage vs. Action:** Notes mentioning places, deadlines, or people sit dead in an app instead of triggering navigation, alarms, or messages.
+
+**Core Solution Loop:**
+`Instant Audio Capture (<400ms)` → `Deferred On-Device Transcription & Invisible Semantic Graph` → `Voice-First Hybrid Recall + 1-Tap Device Action Handoffs (Maps, Waze, .ics Alarms, WhatsApp)`.
+
+---
+
+## 2. Tech Stack & Environment
+
+### Operating Constraint: $0 Infrastructure Cost
+All compute, speech-to-text, embeddings, and storage must execute **100% client-side** or via the user's own free cloud quota (**Bring-Your-Own-Drive**).
+
+### Current Prototype Stack (v2.1 Single-File MVP — `index.html`)
+- **Language / Runtime:** HTML5, Vanilla JavaScript (ES2022+), CSS3. No build step.
+- **Styling:** Tailwind CSS via CDN + Google Fonts (`Inter`, `JetBrains Mono`).
+- **Audio Capture & Visualization:** `MediaRecorder` with `MediaRecorder.isTypeSupported` fallback order `audio/webm;codecs=opus` → `audio/webm` → `audio/mp4` → `audio/ogg;codecs=opus`; Web Audio `AnalyserNode` drives the orb pulse.
+- **Tier 1 Speech-to-Text (live draft):** `SpeechRecognition` / `webkitSpeechRecognition`, one language per session, auto-restarted when Chrome ends a session so earlier text is kept.
+- **Tier 2 Speech-to-Text (on-device):** Whisper via `@huggingface/transformers@4.3.2` (jsDelivr CDN) in a module Web Worker built from a Blob. Models `onnx-community/whisper-tiny|base|small` (default **base**). WebGPU (`fp32` encoder / `q4` decoder) when available, else WASM `q8`. Audio is decoded and resampled to 16 kHz mono `Float32Array` with `OfflineAudioContext`. Model downloads once from Hugging Face, then runs offline from browser cache.
+- **Text-to-Speech:** `window.speechSynthesis`, using the selected speech language.
+- **Local Persistence:** `IndexedDB` (`EchoVaultDB_v21`, store `memories`, indexes `createdAt`, `transcriptionTier`). Settings in `localStorage`: `echovault.speechLang`, `echovault.whisperModel`.
+- **Graph Visualization:** HTML5 `<canvas>` spring-repulsion force-directed graph with hubs, pan, wheel zoom, drag and tap-to-recall.
+- **Device App Handoffs (Zero-API):**
+  - Navigation: `https://www.google.com/maps/search/?api=1&query=...` and `https://waze.com/ul?q=...&navigate=yes`.
+  - Reminders: client-side RFC 5545 `.ics` with `VALARM` (`TRIGGER:-PT0M`), 30-minute event.
+  - Messaging: `https://wa.me/?text=...`.
+
+### Target Production PWA Stack (Next Milestones)
+- **Build & App Shell:** Vite + TypeScript + Tailwind + `vite-plugin-pwa` (Service Worker + `manifest.json` with Android `share_target`).
+- **Hosting:** Cloudflare Pages or GitHub Pages ($0/mo; HTTPS required for `getUserMedia`).
+- **Semantic Embeddings & NLP:** `Xenova/all-MiniLM-L6-v2` (384-dim) in the AI worker + `compromise` for entity extraction.
+- **Cloud Backup & Sync:** Google Identity Services client-side OAuth (`drive.file` scope) + Drive REST API v3 syncing `/EchoVault/brain_index.json` and `/EchoVault/audio/<id>.<ext>`.
+
+---
+
+## 3. Architecture
+
+### Data Flow Pipeline (as implemented)
+```text
+[1. CAPTURE]
+  Orb (Instant Draft)   -> MediaRecorder blob + Web Speech live draft      -> tier 'draft'
+                           (Android: speech recognition only, no audio kept)
+  Orb (Queue Offline)   -> MediaRecorder blob only                         -> tier 'queued'
+  Draft with no speech  -> saved as                                         -> tier 'queued'
+  Quick text box        -> typed text                                       -> tier 'text'
+  On stop: commit { id, audioBlob, transcript, entities, warmth:1, syncState:'local' } to IndexedDB
+           IMMEDIATELY, then show the "Verify & Launch Action" toast, then relink the graph (async).
+
+[2. BACKGROUND MEMORY ENGINE]
+  Upgrade Queued / per-card Transcribe -> Whisper worker -> tier 'upgraded', transcribedBy = model
+                                        (draft text kept in draftTranscript)
+                                        -> re-extract entities -> rebuild links
+  Whisper fails on first run (offline) -> offer manual typed transcripts
+  Links: Jaccard over transcript tokens + place:/contact:/topic: tokens, threshold >= 0.12, top 6
+  Decay: effectiveWarmth = warmth * 0.97 ^ days since lastRecalledAt (or createdAt)
+
+[3. RECALL & ACTION ROUTER]
+  Ask (voice or text) -> hybrid score = phrase +2.5, token +1.0, entity +2.2/+1.1, + 1.4 x warmth
+                      -> 1-hop neighbours added with a "1-Hop: <shared terms>" badge
+  Notes drawer        -> Today (focus checklist) / Timeline (by capture day) / Agenda (by event time)
+  Today               -> Today (timed today) + Carried over (last 7 days, no "overdue") + On your mind
+                         (untimed, last 48h, top 3) + Done today; checkbox sets doneAt; rolls over at midnight
+  Memory Web          -> Place / Contact / Topic hubs + memory nodes; tap a node to recall
+  Any card action (play, read aloud, maps, .ics, WhatsApp, verify) -> warmth +0.18 (max 2.0)
+```
+
+### Entity Parser (English + Malay)
+- **Times:** English (`tomorrow at 10am`, `next Tuesday`, `in 2 hours`, `Friday at 4pm`) and Malay (`esok`, `lusa`, `hari Rabu depan`, `pukul 3.30 petang`, `dalam 30 minit`, `minggu depan`). `normalizeMalayTime()` maps Malay to English before `parseNaturalTimeToDate()`.
+- **Contacts:** a capitalised name after a trigger word (`call`, `meet`, `with`, `jumpa`, `dengan`, `telefon`, …), honorifics (`Encik`, `Puan`, `Dato`, …) stripped; plus `@mentions`.
+- **Places:** after a preposition (`at`, `near`, `di`, `kat`, `dekat`, …), English venue suffixes (`Cafe`, `Station`, `Airport`, …) and Malay venue prefixes (`Jalan`, `Kedai Kopi`, `Masjid`, `Menara`, …).
+- **Keywords:** up to 6 non-stopword tokens (English + Malay/Manglish stopword list).
+
+### Target Production Folder Structure
+When refactoring the single-file prototype into the Vite + TypeScript PWA:
+```text
+echovault/
+├── AGENTS.md                     # This file (single source of truth)
+├── GEMINI.md / CLAUDE.md         # Pointers to AGENTS.md
+├── index.html
+├── public/
+│   ├── manifest.json             # PWA manifest (icons, standalone, share_target)
+│   └── sw.js                     # Offline caching Service Worker
+├── src/
+│   ├── main.ts                   # Bootstrap & UI state orchestration
+│   ├── styles.css
+│   ├── db/indexedDb.ts           # IndexedDB wrapper (CRUD, audio blobs, warmth decay)
+│   ├── audio/
+│   │   ├── recorder.ts           # MediaRecorder + AnalyserNode pulse
+│   │   └── speechDraft.ts        # Web Speech live draft (auto-restart) + TTS
+│   ├── intelligence/
+│   │   ├── entityParser.ts       # PLACE, TIME, CONTACT, KEYWORD (EN + MS)
+│   │   ├── timeParser.ts         # normalizeMalayTime + parseNaturalTimeToDate
+│   │   ├── memoryGraph.ts        # Linking, hybrid search, 1-hop expansion
+│   │   └── ai.worker.ts          # Whisper (now) + MiniLM embeddings (next)
+│   ├── handoffs/
+│   │   ├── maps.ts               # Google Maps & Waze
+│   │   ├── calendarIcs.ts        # RFC 5545 .ics + VALARM
+│   │   └── share.ts              # WhatsApp & Web Share API
+│   ├── sync/googleDrive.ts       # GIS OAuth (drive.file) + brain_index.json sync
+│   └── ui/
+│       ├── captureStage.ts       # Orb, live draft box, quick text
+│       ├── actionToast.ts        # Inline-editable confidence toast
+│       ├── recallDrawer.ts       # Search sheet & memory cards
+│       ├── notesDrawer.ts        # Today + Timeline + Agenda
+│       └── brainGraphCanvas.ts   # Force-directed hub graph
+├── package.json
+├── tsconfig.json
+└── vite.config.ts
+```
+
+---
+
+## 4. Core Rules & Constraints
+
+### Architectural & Product Rules
+1. **Zero Server / $0 Operating Cost:** Never introduce paid backend APIs, hosted vector databases, or servers requiring developer API keys. Model downloads from public CDNs / Hugging Face are allowed; audio and transcripts never leave the device.
+2. **Non-Blocking Audio-First Capture:** Saving to IndexedDB must never wait on transcription, network requests, or embedding generation.
+3. **"No-Wall" Home UI:** No list of past notes on the main screen. Keep it to the top bar, central orb and bottom "Ask" dock. Lists live in the Recall and Notes drawers.
+4. **Confidence + Inline Edit Guardrail on Actions:** Always show detected Places and Times in editable inputs before launching Maps, Waze or `.ics`. Edits are saved back to the memory's entities.
+5. **Graceful Decay (Rank, Never Delete):** Never silently delete memories or show "overdue" badges. Use `effectiveWarmth` for ranking only. Unfinished Today items "carry over" quietly; never shame the user.
+6. **Bilingual by default:** Every parser, stopword list and transcription change must keep working for Malay, English and mixed sentences. Default speech language is `ms-MY` on Malaysian time zones.
+7. **Strict Scope Privacy for Cloud Sync:** Use only `https://www.googleapis.com/auth/drive.file`.
+
+### UI/UX & Styling Conventions
+- **Theme ("Tactile Minimalist"):** OLED dark (`#0B0D10` canvas, `#151921` surface, `#232936` borders, `#F4F6F8` text).
+- **Semantic Accents:**
+  - `#FF5A36` Coral-Red: active recording only.
+  - `#38BDF8` Cyan: recall/search states and Place hubs.
+  - `#FBBF24` Amber: time/alarm actions, Contact hubs, queued/Whisper states.
+  - `#A78BFA` Purple: Topic hubs and 1-hop badges.
+  - `#34D399` Emerald: memory nodes and synced/ready indicators.
+- **Don't centre animated elements with Tailwind `translate`:** `.drawer-enter` animates `transform`, which overrides `-translate-x-1/2`. Use `inset-x-* mx-auto` instead.
+- **Secure context:** mic and Service Workers need `localhost` or `https://`. Do not test from `file://` or a plain-http LAN IP.
+- **Android:** one microphone cannot feed both `MediaRecorder` and `SpeechRecognition`. Instant Draft on Android is speech-only (no audio blob); Queue mode records audio.
+
+---
+
+## 5. Current Status
+
+### Done (in `index.html`)
+- IndexedDB storage of audio blobs, transcripts, entities, links, warmth and sync state.
+- Orb capture with reactive pulse, recording timer and live Web Speech draft that survives Chrome's session restarts and waits up to 1.5 s for the final words.
+- Speech-language picker (`ms-MY`, `en-SG`, `en-IN`, `en-GB`, `en-US`), remembered.
+- Instant Draft vs Queue Offline STT toggle; Android speech-only capture path.
+- Quick text capture.
+- English + Malay entity and time parsing.
+- "Verify & Launch Action" toast: Maps, Waze, `.ics` alarm, WhatsApp, with edits persisted.
+- Hybrid recall (keyword + entity + warmth + 1-hop), voice Ask, Read Aloud, Play/Stop audio (one clip at a time, stops when a drawer closes).
+- Warmth decay and boost.
+- Notes drawer: Timeline and Agenda.
+- **Today** tab (PR #21): daily focus checklist with `doneAt` checkboxes (Today + Agenda), Notes badge count, midnight rollover, and a repeating 7:00 AM `.ics` reminder.
+- Memory Web canvas graph with hubs, pan, wheel/button zoom and tap-to-recall.
+- **Real on-device Whisper** (tiny/base/small picker) for Upgrade Queued and per-card Transcribe / Re-transcribe, with manual-typing fallback when the model cannot load.
+- `+ Demo` seed data and `Sync JSON` export of `brain_index.json` (metadata only, no audio).
+
+### Not Yet Implemented
+- MiniLM embeddings: links still use token/entity Jaccard, not cosine similarity.
+- Google Drive OAuth sync: `Sync JSON` only downloads a file and marks records `synced`.
+- PWA packaging: no `manifest.json`, Service Worker or Vite bundle.
+- Deleting a memory from the UI (`dbApi.delete` exists but is unused).
+- Pinch-to-zoom on the graph.
+
+---
+
+## 6. Testing
+
+The full feature guide and test plan (13 modules, steps, expected outcomes, known issues) is the Claude Doc **"EchoVault v2.1 — Feature Guide & Test Plan"**:
+https://claude.ai/artifact/PPxT5GhFfYFgmCaubA5y3S
+
+Quick start: `python3 -m http.server 8080` (or `npx serve .`) and open `http://localhost:8080`. Reset with DevTools → Application → Clear site data.
+
+### Known issues (from the test plan)
+Each is a GitHub issue labelled `P1`/`P2`/`P3`; close it with "Fixes #N" in the PR. A daily 7:40 AM MYT scheduled task reads open PRs and issues and sends Rafff a focus checklist, so keep labels accurate.
+
+| ID | Issue | Where |
+| --- | --- | --- |
+| KI-1 (#7) | Venue regex is case-insensitive and also captures the word before the venue ("at Blue Bottle Coffee") → duplicate places and graph hubs | `extractEntities` → `venueRe` |
+| KI-2 (#8) | Action toast (z-30) opens behind the Recall/Notes drawers (z-40) from card Maps / .ics / Verify buttons | `actionToast`, `buildMemoryCard` |
+| KI-3 (#9) | Demo data never reaches the 0.12 link threshold → no 1-hop badges or dashed edges in the demo | `rebuildAllGraphLinks` |
+| KI-4 (#10) | Times without am/pm or a Malay time word ("at 3") are not extracted | `timePatterns` |
+| KI-5 (#11) | Graph hint says "Pinch to zoom" but pinch is not implemented | canvas pointer handlers |
+| KI-6 (#12) | Esc does not close the Notes drawer | global `keydown` handler |
+| KI-7 (#13) | `.ics` file name uses the UTC date | `downloadIcsReminder` |
+| KI-8 (#14) | Contacts need a trigger word ("kepada Farid" is missed) | `contactVerbsRe` |
+| KI-9 (#15) | Search matches inside words ("ali" matches "quality") | `hybridSearchMemories` |
+| KI-10 (#16) | No delete in the UI | — |
+| KI-11 (#22) | Toast centring (`-translate-x-1/2`) is cancelled by the `slideUp` animation's `transform`, so on phones the toast runs off the right edge. Fixed in PR #23 (with KI-2) | `#actionToast` classes, `.drawer-enter` |
+
+---
+
+## 7. Immediate Next Steps
+
+1. **Fix KI-1 (#7) and KI-2 (#8)** (small, user-visible): make the venue prefix words case-sensitive or strip leading prepositions/verbs; raise the toast above the drawers or close the drawer before opening it.
+2. **Scaffold the modular Vite + TypeScript PWA (#17)** following Section 3, preserving all current UI and behaviour; add `manifest.json` (with `share_target`) and a Service Worker so the app and cached Whisper model work fully offline.
+3. **Add MiniLM embeddings (#18)** to the AI worker and blend cosine similarity (> 0.65) with entity links in `memoryGraph.ts`.
+4. **Implement Google Drive BYOD sync (#19)** (`drive.file`): create `/EchoVault/` and `/EchoVault/audio/`, append/merge `brain_index.json` and audio files, and show per-note `syncState` badges (`local`, `syncing`, `synced`).
+5. **Harden parsing (#20)** with `compromise` or a better date parser for relative times, while keeping the Malay rules.
