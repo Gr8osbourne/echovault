@@ -174,13 +174,13 @@ echovault/
 - **Today** tab (PR #21): daily focus checklist with `doneAt` checkboxes (Today + Agenda), Notes badge count, midnight rollover, and a repeating 7:00 AM `.ics` reminder.
 - Memory Web canvas graph with hubs, pan, wheel/button zoom and tap-to-recall.
 - **Real on-device Whisper** (tiny/base/small picker) for Upgrade Queued and per-card Transcribe / Re-transcribe, with manual-typing fallback when the model cannot load.
+- **Delete with Undo** (KI-10): ⋯ menu on every memory card → Delete; a 6 s Undo toast restores it exactly (audio included); links are rebuilt both ways.
 - `+ Demo` seed data and `Sync JSON` export of `brain_index.json` (metadata only, no audio).
 
 ### Not Yet Implemented
 - MiniLM embeddings: links still use token/entity Jaccard, not cosine similarity.
 - Google Drive OAuth sync: `Sync JSON` only downloads a file and marks records `synced`.
 - PWA packaging: no `manifest.json`, Service Worker or Vite bundle.
-- Deleting a memory from the UI (`dbApi.delete` exists but is unused).
 - Pinch-to-zoom on the graph.
 
 ---
@@ -206,7 +206,7 @@ Each is a GitHub issue labelled `P1`/`P2`/`P3`; close it with "Fixes #N" in the 
 | KI-7 (#13) | `.ics` file name uses the UTC date | `downloadIcsReminder` |
 | KI-8 (#14) | Contacts need a trigger word ("kepada Farid" is missed) | `contactVerbsRe` |
 | KI-9 (#15) | Search matches inside words ("ali" matches "quality") | `hybridSearchMemories` |
-| KI-10 (#16) | No delete in the UI | — |
+| KI-10 (#16) | No delete in the UI. Fixed: ⋯ → Delete with Undo | `deleteMemoryWithUndo`, `buildMemoryCard` |
 | KI-11 (#22) | Toast centring (`-translate-x-1/2`) is cancelled by the `slideUp` animation's `transform`, so on phones the toast runs off the right edge. Fixed in PR #23 (with KI-2) | `#actionToast` classes, `.drawer-enter` |
 
 ---
