@@ -359,6 +359,18 @@
     <div id="systemNotice" class="hidden z-10 mt-3 px-3 py-1.5 rounded-lg bg-ev-surface border border-ev-border text-xs text-ev-muted"></div>
   </main>
 
+  <!-- Undo after deleting a memory. Fixed and z-[60] so it shows over the Recall/Notes drawers
+       (z-40), where Delete is tapped. Centred with inset-x + mx-auto, not translate. -->
+  <div
+    id="undoToast"
+    role="status"
+    aria-live="polite"
+    class="hidden fixed bottom-24 inset-x-4 mx-auto z-[60] max-w-sm items-center gap-3 px-4 py-2.5 rounded-xl bg-ev-surface border border-ev-border shadow-2xl text-sm"
+  >
+    <span id="undoToastMsg" class="flex-1 min-w-0 truncate text-ev-text"></span>
+    <button id="undoToastBtn" type="button" class="shrink-0 px-2 py-1 rounded-lg font-semibold text-ev-cyan hover:bg-ev-cyan/10 transition">Undo</button>
+  </div>
+
   <!-- ==================== 3. POST-CAPTURE "VERIFY & LAUNCH ACTION" TOAST ==================== -->
   <!-- Centred with inset-x + mx-auto, not translate: the slideUp animation sets `transform` and would
        cancel a -translate-x-1/2, pushing the toast half off-screen. z-[45] keeps it above the
@@ -1296,7 +1308,10 @@
         graphResetViewBtn: document.getElementById('graphResetViewBtn'),
         graphZoomInBtn: document.getElementById('graphZoomInBtn'),
         closeGraphBtn: document.getElementById('closeGraphBtn'),
-        graphHoverBadge: document.getElementById('graphHoverBadge')
+        graphHoverBadge: document.getElementById('graphHoverBadge'),
+        undoToast: document.getElementById('undoToast'),
+        undoToastMsg: document.getElementById('undoToastMsg'),
+        undoToastBtn: document.getElementById('undoToastBtn')
       };
 
       let noticeTimeout = null;
@@ -1895,7 +1910,7 @@
         const ents = memory.entities || { places: [], times: [], contacts: [], keywords: [] };
 
         const card = document.createElement('article');
-        card.className = 'rounded-xl bg-ev-surface border border-ev-border p-3.5 space-y-2.5 hover:border-ev-border/80 transition';
+        card.className = 'relative rounded-xl bg-ev-surface border border-ev-border p-3.5 space-y-2.5 hover:border-ev-border/80 transition';
 
         // Header meta row
         const header = document.createElement('div');
@@ -1914,6 +1929,38 @@
             <span>${effWarmth.toFixed(2)}</span>
           </div>
         `;
+        // ⋯ menu: Delete lives here, out of the way of the everyday action buttons.
+        const menuBtn = document.createElement('button');
+        menuBtn.type = 'button';
+        menuBtn.className = 'card-menu-btn -my-1 -mr-1.5 w-7 h-7 shrink-0 rounded-lg text-base leading-none text-ev-muted hover:text-ev-text hover:bg-ev-surfaceHover transition';
+        menuBtn.setAttribute('aria-label', 'More options');
+        menuBtn.setAttribute('aria-haspopup', 'menu');
+        menuBtn.setAttribute('aria-expanded', 'false');
+        menuBtn.textContent = '⋯';
+        const menu = document.createElement('div');
+        menu.setAttribute('role', 'menu');
+        menu.className = 'card-menu hidden absolute right-2 top-10 z-20 min-w-[9rem] rounded-xl bg-ev-bg border border-ev-border shadow-2xl p-1';
+        const deleteItem = document.createElement('button');
+        deleteItem.type = 'button';
+        deleteItem.setAttribute('role', 'menuitem');
+        deleteItem.className = 'w-full text-left px-3 py-2 rounded-lg text-xs font-medium text-ev-text hover:bg-ev-surfaceHover transition';
+        deleteItem.textContent = '🗑 Delete memory';
+        deleteItem.addEventListener('click', () => {
+          closeCardMenus();
+          deleteMemoryWithUndo(memory.id);
+        });
+        menu.appendChild(deleteItem);
+        menuBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const wasOpen = !menu.classList.contains('hidden');
+          closeCardMenus();
+          if (!wasOpen) {
+            menu.classList.remove('hidden');
+            menuBtn.setAttribute('aria-expanded', 'true');
+          }
+        });
+        header.appendChild(menuBtn);
+        card.appendChild(menu);
         card.appendChild(header);
 
         // Transcript text (with a done checkbox in Today / Agenda)
@@ -2111,6 +2158,68 @@
         el.notesTodayBadge.textContent = String(open);
         el.notesTodayBadge.classList.toggle('hidden', open === 0);
       }
+
+      /* ---------- Delete with Undo (no confirm dialog: one tap to delete, one tap to restore) ---------- */
+
+      const UNDO_WINDOW_MS = 6000;
+      let undoTimeout = null;
+
+      function closeCardMenus() {
+        document.querySelectorAll('.card-menu').forEach((m) => m.classList.add('hidden'));
+        document.querySelectorAll('.card-menu-btn').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+      }
+
+      function hideUndoToast() {
+        clearTimeout(undoTimeout);
+        el.undoToast.classList.add('hidden');
+        el.undoToast.classList.remove('flex');
+        state.undoMemory = null;
+      }
+
+      // Re-render whatever is on screen after the vault changes shape.
+      async function refreshAfterVaultChange() {
+        await rebuildAllGraphLinks(); // drop links to a deleted note / restore links to an undone one
+        await refreshMemoriesFromDb(); // count, Notes drawer, Today badge, queued count
+        if (!el.recallDrawer.classList.contains('hidden')) renderRecallResults();
+      }
+
+      // The note is removed from IndexedDB right away and kept in memory (audio blob included) for
+      // UNDO_WINDOW_MS so Undo can put it back exactly as it was. Only the latest delete is undoable.
+      async function deleteMemoryWithUndo(id) {
+        const mem = await dbApi.get(id);
+        if (!mem) return;
+        if (state.activePlayingId === id) stopActiveAudioPlayback();
+        if (state.toastMemoryId === id) {
+          el.actionToast.classList.add('hidden');
+          state.toastMemoryId = null;
+        }
+        await dbApi.delete(id);
+        await refreshAfterVaultChange();
+
+        hideUndoToast();
+        state.undoMemory = mem;
+        const preview = (mem.transcript || '').trim();
+        el.undoToastMsg.textContent = preview
+          ? `Deleted “${preview.length > 28 ? `${preview.slice(0, 28).trim()}…` : preview}”`
+          : 'Memory deleted';
+        el.undoToast.classList.remove('hidden');
+        el.undoToast.classList.add('flex');
+        undoTimeout = setTimeout(hideUndoToast, UNDO_WINDOW_MS);
+      }
+
+      async function undoLastDelete() {
+        const mem = state.undoMemory;
+        hideUndoToast();
+        if (!mem) return;
+        await dbApi.put(mem);
+        await refreshAfterVaultChange();
+        showNotice('Memory restored', 2000);
+      }
+
+      el.undoToastBtn.addEventListener('click', undoLastDelete);
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('.card-menu')) closeCardMenus();
+      });
 
       async function setMemoryDone(id, done) {
         const mem = await dbApi.get(id);
@@ -3255,7 +3364,9 @@
       // Keyboard Escape to close modals
       window.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
-          if (graphEngine.isOpen) {
+          if (document.querySelector('.card-menu:not(.hidden)')) {
+            closeCardMenus();
+          } else if (graphEngine.isOpen) {
             graphEngine.close();
             el.graphModal.classList.add('hidden');
           } else if (!el.recallDrawer.classList.contains('hidden')) {
