@@ -758,9 +758,13 @@
         const timePatterns = [
           /\b(?:today|tomorrow|tonight)\s+(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm)?\b/gi,
           /\b(?:next|this)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+(?:at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?|morning|afternoon|evening))?\b/gi,
-          /\b(?:on\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi,
+          /\b(?:on\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+(?:at\s+\d{1,2}(?::\d{2})?(?:\s*(?:am|pm))?|\d{1,2}(?::\d{2})?\s*(?:am|pm))\b/gi,
           /\bin\s+\d+\s+(?:minute|minutes|min|mins|hour|hours|hr|hrs|day|days)\b/gi,
           /\b(?:at|by)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi,
+          // A bare hour after "at"/"by" ("at 3 check the server"); parseNaturalTimeToDate picks am/pm.
+          // Not a time when a unit, count noun or capitalised word follows ("at 5 Jalan Ampang",
+          // "at 3 km", "at 50%"), so this regex is deliberately case-sensitive.
+          /\b(?:[Aa]t|AT|[Bb]y|BY)\s+(?:[01]?\d|2[0-3])(?::[0-5]\d)?(?![\d:.%])(?!\s*(?:[A-Z]|(?:km|kg|cm|mm|m|rm|ringgit|percent|peratus|degrees?|darjah|people|persons?|orang|places?|shops?|kedai|minit|minutes?|mins?|hours?|hrs?|jam|hari|days?|weeks?|minggu|bulan|months?|tahun|years?|times?|kali)\b))/g,
           /\b\d{1,2}:\d{2}\s*(?:am|pm)?\b/gi,
           /\b(?:tomorrow|tonight|today\s+evening|this\s+evening|this\s+afternoon)\b/gi,
           // Bahasa Melayu
@@ -771,7 +775,11 @@
         ];
         for (const re of timePatterns) {
           const matches = raw.match(re);
-          if (matches) times.push(...matches.map((m) => m.replace(/^(?:at|by|on)\s+/i, '').trim()));
+          // Keep "at"/"by" on a bare hour: "3" alone reads poorly as a pill and is too short for dedupeClean.
+          if (matches) times.push(...matches.map((m) => {
+            const stripped = m.replace(/^(?:at|by|on)\s+/i, '').trim();
+            return /^\d{1,2}$/.test(stripped) ? m.trim() : stripped;
+          }));
         }
         // Drop fragments already covered by a longer match (e.g. "esok" inside "esok pukul 3 petang").
         for (let i = times.length - 1; i >= 0; i--) {
