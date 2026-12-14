@@ -201,6 +201,7 @@
           <option value="onnx-community/whisper-tiny">Whisper tiny</option>
           <option value="onnx-community/whisper-base">Whisper base</option>
           <option value="onnx-community/whisper-small">Whisper small</option>
+          <option value="euqifar/malaysian-whisper-base-onnx">Malaysian base (Mesolitica)</option>
         </select>
 
         <!-- Tier 2 Capture Mode Toggle -->
@@ -2810,7 +2811,12 @@
 
       const TRANSFORMERS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js';
       const WHISPER_MODEL_KEY = 'echovault.whisperModel';
-      const WHISPER_MODELS = ['onnx-community/whisper-tiny', 'onnx-community/whisper-base', 'onnx-community/whisper-small'];
+      // Mesolitica's Malaysian Whisper base (trained on Malay and Manglish), converted to ONNX and
+      // hosted on Rafique's own Hugging Face repo. It has no q4 decoder for the GPU path, so it always
+      // runs on the CPU, tries q8 first and falls back to the full-size fp32 files if q8 isn't uploaded.
+      const MALAY_WHISPER_MODEL = 'euqifar/malaysian-whisper-base-onnx';
+      const WHISPER_MODELS = ['onnx-community/whisper-tiny', 'onnx-community/whisper-base', 'onnx-community/whisper-small', MALAY_WHISPER_MODEL];
+      function isMalayWhisper(model) { return model === MALAY_WHISPER_MODEL; }
 
       const WHISPER_WORKER_SRC = `
         import { pipeline, env } from '${TRANSFORMERS_URL}';
@@ -2818,6 +2824,7 @@
         let asr = null;
         let loadedModel = null;
         let loadedDevice = null;
+        let loadedDtype = null;
 
         // Cap Whisper's output per 30 s window from the audio's length, so a silent or noisy
         // note can't loop to the 448-token limit. Malay splits into more tokens per word than
@@ -2827,7 +2834,7 @@
           return Math.max(48, Math.min(440, Math.ceil(secs * 12) + 32));
         }
 
-        async function load(model, cpuOnly) {
+        async function load(model, cpuOnly, cpuDtypes) {
           if (asr && loadedModel === model && (!cpuOnly || loadedDevice === 'CPU')) return;
           if (asr && asr.dispose) { try { await asr.dispose(); } catch (_) {} }
           asr = null;
@@ -2841,20 +2848,30 @@
                 device: 'webgpu', dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' }, progress_callback
               });
               loadedDevice = 'GPU';
+              loadedDtype = null;
             } catch (_) { asr = null; }
           }
           if (!asr) {
-            asr = await pipeline('automatic-speech-recognition', model, { device: 'wasm', dtype: 'q8', progress_callback });
-            loadedDevice = 'CPU';
+            // Try each CPU precision in order; a model without q8 files falls back to the next one.
+            let lastErr = null;
+            for (const dtype of (cpuDtypes && cpuDtypes.length ? cpuDtypes : ['q8'])) {
+              try {
+                asr = await pipeline('automatic-speech-recognition', model, { device: 'wasm', dtype, progress_callback });
+                loadedDevice = 'CPU';
+                loadedDtype = dtype;
+                break;
+              } catch (err) { asr = null; lastErr = err; }
+            }
+            if (!asr) throw lastErr;
           }
           loadedModel = model;
-          self.postMessage({ type: 'ready', model, device: loadedDevice });
+          self.postMessage({ type: 'ready', model, device: loadedDevice, dtype: loadedDtype });
         }
 
         self.onmessage = async ({ data }) => {
           if (data.type !== 'transcribe') return;
           try {
-            await load(data.model, !!data.cpuOnly);
+            await load(data.model, !!data.cpuOnly, data.cpuDtypes);
             // Tell the page the model is loaded and this note is starting, so its time limit
             // counts only transcription, never the download or model set-up.
             self.postMessage({ type: 'started', id: data.id });
@@ -2931,12 +2948,12 @@
 
         return {
           setProgressHandler(fn) { onProgress = fn; },
-          transcribe(audio, { model, language, timeoutMs = 0, cpuOnly = false }) {
+          transcribe(audio, { model, language, timeoutMs = 0, cpuOnly = false, cpuDtypes = null }) {
             const w = ensureWorker();
             const id = ++seq;
             return new Promise((resolve, reject) => {
               pending.set(id, { resolve, reject, timeoutMs, timer: null });
-              w.postMessage({ type: 'transcribe', id, audio, model, language, cpuOnly }, [audio.buffer]);
+              w.postMessage({ type: 'transcribe', id, audio, model, language, cpuOnly, cpuDtypes }, [audio.buffer]);
             });
           }
         };
@@ -3085,7 +3102,7 @@
         } else if (p.type === 'ready') {
           whisperLoading = false;
           el.upgradeQueuedLabel.textContent = whisperBatchLabel || 'Upgrade Queued';
-          el.speechApiStatus.textContent = p.device ? `Whisper ready (${p.device})` : 'Whisper ready';
+          el.speechApiStatus.textContent = p.device ? `Whisper ready (${p.device}${p.dtype ? ' ' + p.dtype : ''})` : 'Whisper ready';
         }
       });
 
@@ -3158,7 +3175,14 @@
                 if (!whisperLoading) el.upgradeQueuedLabel.textContent = `${whisperBatchLabel} · ${Math.round((performance.now() - tickStart) / 1000)}s`;
               }, 1000);
               try {
-                raw = await whisperClient.transcribe(prepared.audio, { model: state.whisperModel, language: whisperLanguageHint(), timeoutMs, cpuOnly: WHISPER_CPU_ONLY });
+                const malay = isMalayWhisper(state.whisperModel);
+                raw = await whisperClient.transcribe(prepared.audio, {
+                  model: state.whisperModel,
+                  language: malay ? 'malay' : whisperLanguageHint(),
+                  timeoutMs,
+                  cpuOnly: WHISPER_CPU_ONLY || malay,
+                  cpuDtypes: malay ? ['q8', 'fp32'] : null
+                });
               } catch (err) {
                 if (err.code !== 'timeout') throw err;
                 // Leave this note queued (it may work with a smaller model) and go on.
