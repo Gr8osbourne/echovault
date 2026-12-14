@@ -2896,7 +2896,11 @@
 
         async function load(model, cpuOnly, cpuDtypes) {
           const key = model + '|' + (cpuDtypes && cpuDtypes.length ? cpuDtypes.join(',') : '');
-          if (asr && loadedKey === key && (!cpuOnly || loadedDevice === 'CPU')) return;
+          // Reuse the loaded model only if it's the first-choice precision. A q8 request that fell
+          // back to fp32 tries q8 again next time, so q8 files uploaded later get picked up.
+          const wantDtype = cpuDtypes && cpuDtypes.length ? cpuDtypes[0] : null;
+          if (asr && loadedKey === key && (!cpuOnly || loadedDevice === 'CPU') &&
+              (!wantDtype || loadedDevice !== 'CPU' || loadedDtype === wantDtype)) return;
           if (asr && asr.dispose) { try { await asr.dispose(); } catch (_) {} }
           asr = null;
           const progress_callback = (p) => {
@@ -2927,7 +2931,8 @@
           }
           loadedModel = model;
           loadedKey = key;
-          self.postMessage({ type: 'ready', model, device: loadedDevice, dtype: loadedDtype });
+          self.postMessage({ type: 'ready', model, device: loadedDevice, dtype: loadedDtype,
+            wantedDtype: loadedDevice === 'CPU' ? wantDtype : null });
         }
 
         self.onmessage = async ({ data }) => {
@@ -2943,8 +2948,7 @@
               if (!language) language = 'malay';
               self.postMessage({ type: 'detected', id: data.id, language });
             }
-            const out = await asr(data.audio, {
-              language,
+            const opts = {
               task: 'transcribe',
               chunk_length_s: 30,
               stride_length_s: 5,
@@ -2952,8 +2956,18 @@
               // Block the same 6-token run from repeating ("terima kasih terima kasih ...").
               // Long enough that ordinary speech, Malay reduplication included, is untouched.
               no_repeat_ngram_size: 6
-            });
-            const text = Array.isArray(out) ? out.map((o) => o.text).join(' ') : out.text;
+            };
+            const run = async (lang) => {
+              const out = await asr(data.audio, { ...opts, language: lang });
+              return ((Array.isArray(out) ? out.map((o) => o.text).join(' ') : out.text) || '').trim();
+            };
+            let text = await run(language);
+            // Auto-detect guessed and got nothing back: try the other language once.
+            if (!text && data.language === 'detect') {
+              language = language === 'english' ? 'malay' : 'english';
+              text = await run(language);
+              self.postMessage({ type: 'detected', id: data.id, language });
+            }
             self.postMessage({ type: 'result', id: data.id, text: (text || '').trim() });
           } catch (err) {
             self.postMessage({ type: 'error', id: data.id, message: String((err && err.message) || err) });
@@ -3172,7 +3186,11 @@
           whisperLoading = false;
           whisperLoadedDtype = p.dtype || null;
           el.upgradeQueuedLabel.textContent = whisperBatchLabel || 'Upgrade Queued';
-          el.speechApiStatus.textContent = p.device ? `Whisper ready (${p.device}${p.dtype ? ' ' + p.dtype : ''})` : 'Whisper ready';
+          const fellBack = p.wantedDtype && p.dtype && p.wantedDtype !== p.dtype;
+          el.speechApiStatus.textContent = p.device
+            ? `Whisper ready (${p.device}${p.dtype ? ' ' + p.dtype : ''}${fellBack ? `, no ${p.wantedDtype} files` : ''})`
+            : 'Whisper ready';
+          if (fellBack) showNotice(`The ${p.wantedDtype} files aren't on the model's Hugging Face repo, so it's using ${p.dtype}.`, 6000);
         }
       });
 
