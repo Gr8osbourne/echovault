@@ -2827,15 +2827,15 @@
           return Math.max(48, Math.min(440, Math.ceil(secs * 12) + 32));
         }
 
-        async function load(model) {
-          if (asr && loadedModel === model) return;
+        async function load(model, cpuOnly) {
+          if (asr && loadedModel === model && (!cpuOnly || loadedDevice === 'CPU')) return;
           if (asr && asr.dispose) { try { await asr.dispose(); } catch (_) {} }
           asr = null;
           const progress_callback = (p) => {
             if (p.status === 'progress_total') self.postMessage({ type: 'progress', progress: p.progress, loaded: p.loaded, total: p.total });
           };
           // WebGPU is much faster where available; fall back to WASM (CPU) otherwise.
-          if (self.navigator && self.navigator.gpu) {
+          if (!cpuOnly && self.navigator && self.navigator.gpu) {
             try {
               asr = await pipeline('automatic-speech-recognition', model, {
                 device: 'webgpu', dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' }, progress_callback
@@ -2854,7 +2854,7 @@
         self.onmessage = async ({ data }) => {
           if (data.type !== 'transcribe') return;
           try {
-            await load(data.model);
+            await load(data.model, !!data.cpuOnly);
             // Tell the page the model is loaded and this note is starting, so its time limit
             // counts only transcription, never the download or model set-up.
             self.postMessage({ type: 'started', id: data.id });
@@ -2931,12 +2931,12 @@
 
         return {
           setProgressHandler(fn) { onProgress = fn; },
-          transcribe(audio, { model, language, timeoutMs = 0 }) {
+          transcribe(audio, { model, language, timeoutMs = 0, cpuOnly = false }) {
             const w = ensureWorker();
             const id = ++seq;
             return new Promise((resolve, reject) => {
               pending.set(id, { resolve, reject, timeoutMs, timer: null });
-              w.postMessage({ type: 'transcribe', id, audio, model, language }, [audio.buffer]);
+              w.postMessage({ type: 'transcribe', id, audio, model, language, cpuOnly }, [audio.buffer]);
             });
           }
         };
@@ -2949,6 +2949,12 @@
         } catch (_) {}
         return 'onnx-community/whisper-base';
       }
+
+      // Android phones run Whisper on the CPU, never the phone's GPU. Whisper base on WebGPU locked
+      // up a Pixel 10 Pro completely (force restart) three times on Dec 14, 2026, while tiny was
+      // fine. A GPU job the phone can't interrupt can freeze the whole screen; CPU work in a
+      // worker can only be slow. Desktop browsers keep WebGPU.
+      const WHISPER_CPU_ONLY = /Android/i.test(navigator.userAgent || '');
 
       // Whisper hint from the speech-language picker. Whisper handles English words inside Malay
       // speech reasonably when told the main language; auto-detect can pick the wrong one per chunk.
@@ -3061,6 +3067,7 @@
       // must hand the button back once the model is ready, or "Downloading 100%" sticks through
       // model set-up and the whole first note.
       let whisperBatchLabel = '';
+      let whisperLoading = false; // true while download/set-up progress owns the button label
       function setWhisperButtonLabel(text) {
         whisperBatchLabel = text || '';
         el.upgradeQueuedLabel.textContent = text || 'Upgrade Queued';
@@ -3068,6 +3075,7 @@
 
       whisperClient.setProgressHandler((p) => {
         if (p.type === 'progress' && p.total) {
+          whisperLoading = true;
           const mb = (n) => (n / 1048576).toFixed(0);
           const pct = Math.round(p.progress);
           // After the download (or the cache read) the model still has to be set up, which can
@@ -3075,6 +3083,7 @@
           el.upgradeQueuedLabel.textContent = pct >= 100 ? 'Loading model…' : `Downloading ${pct}%`;
           el.speechApiStatus.textContent = pct >= 100 ? 'Whisper loading model…' : `Whisper ${mb(p.loaded)}/${mb(p.total)} MB`;
         } else if (p.type === 'ready') {
+          whisperLoading = false;
           el.upgradeQueuedLabel.textContent = whisperBatchLabel || 'Upgrade Queued';
           el.speechApiStatus.textContent = p.device ? `Whisper ready (${p.device})` : 'Whisper ready';
         }
@@ -3142,8 +3151,14 @@
               // loaded. Base on a phone's CPU runs well inside this.
               const timeoutMs = Math.round(60000 + audioSecs * 5000);
               let raw = '';
+              // Count the seconds on the button ("Whisper 2/4 · 35s") so a slow note on a phone's
+              // CPU visibly moves and isn't mistaken for a hang.
+              const tickStart = performance.now();
+              const tick = setInterval(() => {
+                if (!whisperLoading) el.upgradeQueuedLabel.textContent = `${whisperBatchLabel} · ${Math.round((performance.now() - tickStart) / 1000)}s`;
+              }, 1000);
               try {
-                raw = await whisperClient.transcribe(prepared.audio, { model: state.whisperModel, language: whisperLanguageHint(), timeoutMs });
+                raw = await whisperClient.transcribe(prepared.audio, { model: state.whisperModel, language: whisperLanguageHint(), timeoutMs, cpuOnly: WHISPER_CPU_ONLY });
               } catch (err) {
                 if (err.code !== 'timeout') throw err;
                 // Leave this note queued (it may work with a smaller model) and go on.
@@ -3152,6 +3167,8 @@
                 done++;
                 updateQueuedCountBadge();
                 continue;
+              } finally {
+                clearInterval(tick);
               }
               text = collapseRepeatedPhrases(raw);
             }
