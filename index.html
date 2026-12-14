@@ -2852,9 +2852,10 @@
       try { if (localStorage.getItem(MALAY_LANG_KEY) === 'auto') malayLang = 'auto'; } catch (_) {}
       function malayCpuDtypes() { return malayPrecision === 'fp32' ? ['fp32'] : ['q8', 'fp32']; }
       let whisperLoadedDtype = null; // precision the worker last loaded, for the note's badge
+      let whisperDetectedLang = null; // language auto-detect picked for the last note
 
       const WHISPER_WORKER_SRC = `
-        import { pipeline, env } from '${TRANSFORMERS_URL}';
+        import { pipeline, env, Tensor } from '${TRANSFORMERS_URL}';
         env.allowLocalModels = false;
         let asr = null;
         let loadedModel = null;
@@ -2868,6 +2869,29 @@
         function maxNewTokensFor(samples) {
           const secs = Math.min(samples / 16000, 30);
           return Math.max(48, Math.min(440, Math.ceil(secs * 12) + 32));
+        }
+
+        // Transformers.js has no Whisper language detection: with no language it silently uses
+        // English, so Malay speech came out translated to English. 'detect' does it here instead:
+        // one decoder step on the first 30 s, then compare the model's score for Malay and English.
+        async function detectMalayOrEnglish(audio) {
+          const gc = asr.model.generation_config || {};
+          const ids = gc.lang_to_id || {};
+          const ms = ids['<|ms|>'];
+          const en = ids['<|en|>'];
+          if (!Number.isInteger(ms) || !Number.isInteger(en) || gc.decoder_start_token_id == null) return null;
+          const clip = audio.length > 480000 ? audio.subarray(0, 480000) : audio;
+          const { input_features } = await asr.processor(clip);
+          const out = await asr.model({
+            input_features,
+            decoder_input_ids: new Tensor('int64', BigInt64Array.from([BigInt(gc.decoder_start_token_id)]), [1, 1])
+          });
+          const vocab = out.logits.dims[out.logits.dims.length - 1];
+          const data = out.logits.data;
+          const base = data.length - vocab;
+          const lang = data[base + ms] >= data[base + en] ? 'malay' : 'english';
+          for (const k in out) { if (out[k] && typeof out[k].dispose === 'function') { try { out[k].dispose(); } catch (_) {} } }
+          return lang;
         }
 
         async function load(model, cpuOnly, cpuDtypes) {
@@ -2913,8 +2937,14 @@
             // Tell the page the model is loaded and this note is starting, so its time limit
             // counts only transcription, never the download or model set-up.
             self.postMessage({ type: 'started', id: data.id });
+            let language = data.language || null;
+            if (language === 'detect') {
+              try { language = await detectMalayOrEnglish(data.audio); } catch (_) { language = null; }
+              if (!language) language = 'malay';
+              self.postMessage({ type: 'detected', id: data.id, language });
+            }
             const out = await asr(data.audio, {
-              language: data.language || null,
+              language,
               task: 'transcribe',
               chunk_length_s: 30,
               stride_length_s: 5,
@@ -2942,6 +2972,7 @@
           const url = URL.createObjectURL(new Blob([WHISPER_WORKER_SRC], { type: 'text/javascript' }));
           worker = new Worker(url, { type: 'module' });
           worker.onmessage = ({ data }) => {
+            if (data.type === 'detected') { whisperDetectedLang = data.language; return; }
             if (data.type === 'progress' || data.type === 'ready') {
               if (onProgress) onProgress(data);
               return;
@@ -3153,7 +3184,7 @@
         mem.transcriptionTier = 'upgraded';
         mem.transcribedBy = state.whisperModel.split('/').pop() +
           (isMalayWhisper(state.whisperModel)
-            ? `${whisperLoadedDtype ? ' ' + whisperLoadedDtype : ''}${malayLang === 'auto' ? ' auto' : ''}`
+            ? `${whisperLoadedDtype ? ' ' + whisperLoadedDtype : ''}${malayLang === 'auto' ? ` auto:${whisperDetectedLang === 'english' ? 'en' : 'ms'}` : ''}`
             : '');
         delete mem.noSpeech;
         mem.entities = extractEntities(text);
@@ -3218,9 +3249,10 @@
               }, 1000);
               try {
                 const malay = isMalayWhisper(state.whisperModel);
+                whisperDetectedLang = null;
                 raw = await whisperClient.transcribe(prepared.audio, {
                   model: state.whisperModel,
-                  language: malay && malayLang === 'auto' ? null : whisperLanguageHint(),
+                  language: malay && malayLang === 'auto' ? 'detect' : whisperLanguageHint(),
                   timeoutMs,
                   cpuOnly: WHISPER_CPU_ONLY || malay,
                   cpuDtypes: malay ? malayCpuDtypes() : null
