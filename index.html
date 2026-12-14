@@ -1364,7 +1364,12 @@
 
         if (el.notesDrawer && !el.notesDrawer.classList.contains('hidden')) renderNotes();
         updateTodayBadge();
+        updateQueuedCountBadge();
+      }
 
+      // Queued count from the in-memory list (no IndexedDB read), so a Whisper batch can update
+      // it after each note without reloading every memory.
+      function updateQueuedCountBadge() {
         const queuedCount = state.memories.filter((m) => m.transcriptionTier === 'queued').length;
         if (queuedCount > 0) {
           el.upgradeQueuedBtn.classList.remove('hidden');
@@ -2812,6 +2817,15 @@
         env.allowLocalModels = false;
         let asr = null;
         let loadedModel = null;
+        let loadedDevice = null;
+
+        // Cap Whisper's output per 30 s window from the audio's length, so a silent or noisy
+        // note can't loop to the 448-token limit. Malay splits into more tokens per word than
+        // English, so the allowance is generous: ~12 tokens/s plus headroom.
+        function maxNewTokensFor(samples) {
+          const secs = Math.min(samples / 16000, 30);
+          return Math.max(48, Math.min(440, Math.ceil(secs * 12) + 32));
+        }
 
         async function load(model) {
           if (asr && loadedModel === model) return;
@@ -2826,13 +2840,15 @@
               asr = await pipeline('automatic-speech-recognition', model, {
                 device: 'webgpu', dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' }, progress_callback
               });
+              loadedDevice = 'GPU';
             } catch (_) { asr = null; }
           }
           if (!asr) {
             asr = await pipeline('automatic-speech-recognition', model, { device: 'wasm', dtype: 'q8', progress_callback });
+            loadedDevice = 'CPU';
           }
           loadedModel = model;
-          self.postMessage({ type: 'ready', model });
+          self.postMessage({ type: 'ready', model, device: loadedDevice });
         }
 
         self.onmessage = async ({ data }) => {
@@ -2843,7 +2859,11 @@
               language: data.language || null,
               task: 'transcribe',
               chunk_length_s: 30,
-              stride_length_s: 5
+              stride_length_s: 5,
+              max_new_tokens: maxNewTokensFor(data.audio.length),
+              // Block the same 6-token run from repeating ("terima kasih terima kasih ...").
+              // Long enough that ordinary speech, Malay reduplication included, is untouched.
+              no_repeat_ngram_size: 6
             });
             const text = Array.isArray(out) ? out.map((o) => o.text).join(' ') : out.text;
             self.postMessage({ type: 'result', id: data.id, text: (text || '').trim() });
@@ -2930,10 +2950,110 @@
         }
       }
 
-      async function transcribeMemoryWithWhisper(mem) {
-        const audio = await decodeAudioBlobTo16kMono(mem.audioBlob);
-        return whisperClient.transcribe(audio, { model: state.whisperModel, language: whisperLanguageHint() });
+      // Trim silence at the start and end of a 16 kHz recording so Whisper only sees the speech,
+      // and flag a recording with no speech at all. Works on 20 ms frames. The cut-off is the
+      // lower of 10% of the loud level (95th-percentile frame) and 3x the room noise
+      // (10th-percentile frame); when unsure it trims less, never more.
+      const SILENCE_FLOOR_RMS = 0.004;   // about -48 dBFS
+      const SPEECH_RMS = 0.008;          // about -42 dBFS: a frame this loud counts as sound
+      const MIN_SOUND_FRAMES = 5;        // under 100 ms of sound = a silent note
+      const TRIM_PAD_S = 0.35;
+      function trimSilence(pcm, sampleRate = 16000) {
+        const frame = Math.max(1, Math.round(sampleRate * 0.02));
+        const nFrames = Math.ceil(pcm.length / frame);
+        if (!nFrames) return { audio: pcm, silent: true, trimmedFrom: 0, trimmedTo: 0 };
+        const rms = new Float32Array(nFrames);
+        let loudFrames = 0;
+        for (let f = 0; f < nFrames; f++) {
+          const start = f * frame;
+          const end = Math.min(pcm.length, start + frame);
+          let sum = 0;
+          for (let i = start; i < end; i++) sum += pcm[i] * pcm[i];
+          rms[f] = Math.sqrt(sum / Math.max(1, end - start));
+          if (rms[f] >= SPEECH_RMS) loudFrames++;
+        }
+        if (loudFrames < MIN_SOUND_FRAMES) return { audio: pcm, silent: true, trimmedFrom: 0, trimmedTo: pcm.length };
+        const sorted = Array.from(rms).sort((a, b) => a - b);
+        const ref = sorted[Math.min(nFrames - 1, Math.floor(nFrames * 0.95))];
+        const noise = sorted[Math.floor(nFrames * 0.1)];
+        // Take the lower of the two cut-offs, so neither a loud pop (high ref) nor a noisy room
+        // (high noise) can push the line above quiet speech. Lower = trims less.
+        const threshold = Math.max(SILENCE_FLOOR_RMS, Math.min(ref * 0.1, noise * 3));
+        let first = 0;
+        while (first < nFrames && rms[first] < threshold) first++;
+        let last = nFrames - 1;
+        while (last > first && rms[last] < threshold) last--;
+        const pad = Math.round(TRIM_PAD_S * sampleRate);
+        const from = Math.max(0, first * frame - pad);
+        const to = Math.min(pcm.length, (last + 1) * frame + pad);
+        if (from === 0 && to === pcm.length) return { audio: pcm, silent: false, trimmedFrom: 0, trimmedTo: pcm.length };
+        // slice() copies, so the trimmed audio has its own buffer to hand to the worker.
+        return { audio: pcm.slice(from, to), silent: false, trimmedFrom: from, trimmedTo: to };
       }
+
+      // Belt and braces for the token cap: if Whisper still repeats a phrase of up to 8 words
+      // four or more times in a row, keep one copy. Two or three repeats are left alone, since
+      // people do say "ok ok" or "jom jom jom".
+      function collapseRepeatedPhrases(text) {
+        let words = String(text || '').split(/\s+/).filter(Boolean);
+        const norm = (w) => w.toLowerCase().replace(/[.,!?;:"'()]+/g, '');
+        let changed = true;
+        while (changed) {
+          changed = false;
+          for (let n = 1; n <= 8 && !changed; n++) {
+            for (let i = 0; i + n * 4 <= words.length && !changed; i++) {
+              const phrase = words.slice(i, i + n).map(norm).join(' ');
+              if (!phrase) continue;
+              let reps = 1;
+              while (i + (reps + 1) * n <= words.length &&
+                     words.slice(i + reps * n, i + (reps + 1) * n).map(norm).join(' ') === phrase) reps++;
+              if (reps >= 4) {
+                words = words.slice(0, i + n).concat(words.slice(i + reps * n));
+                changed = true;
+              }
+            }
+          }
+        }
+        return words.join(' ');
+      }
+
+      // Decode + trim one note. Errors are returned, not thrown, so a prefetch that fails while
+      // the previous note is still transcribing doesn't become an unhandled rejection.
+      async function prepareWhisperAudio(mem) {
+        try {
+          const pcm = await decodeAudioBlobTo16kMono(mem.audioBlob);
+          return trimSilence(pcm, 16000);
+        } catch (error) {
+          return { error };
+        }
+      }
+
+      // Hold a screen wake lock while a batch runs, so Android doesn't dim the screen and
+      // throttle the page mid-queue. The browser drops the lock when the page is hidden, so it is
+      // taken again when the page comes back.
+      const whisperWakeLock = (() => {
+        let sentinel = null;
+        let wanted = false;
+        async function acquire() {
+          if (!wanted || sentinel || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+          try {
+            const s = await navigator.wakeLock.request('screen');
+            if (!wanted) { try { await s.release(); } catch (_) {} return; }
+            sentinel = s;
+            s.addEventListener('release', () => { if (sentinel === s) sentinel = null; });
+          } catch (_) { /* not allowed or unsupported: carry on without it */ }
+        }
+        document.addEventListener('visibilitychange', acquire);
+        return {
+          async hold() { wanted = true; await acquire(); },
+          async release() {
+            wanted = false;
+            const s = sentinel;
+            sentinel = null;
+            if (s) { try { await s.release(); } catch (_) {} }
+          }
+        };
+      })();
 
       function setWhisperButtonLabel(text) {
         el.upgradeQueuedLabel.textContent = text || 'Upgrade Queued';
@@ -2945,7 +3065,7 @@
           setWhisperButtonLabel(`Downloading ${Math.round(p.progress)}%`);
           el.speechApiStatus.textContent = `Whisper ${mb(p.loaded)}/${mb(p.total)} MB`;
         } else if (p.type === 'ready') {
-          el.speechApiStatus.textContent = 'Whisper ready';
+          el.speechApiStatus.textContent = p.device ? `Whisper ready (${p.device})` : 'Whisper ready';
         }
       });
 
@@ -2961,29 +3081,49 @@
       }
 
       // Upgrade (or re-transcribe) the given audio memories with on-device Whisper.
-      async function runWhisperOn(memories, { offerManualFallback = false } = {}) {
+      // skipSilent: in a batch, a note with no sound at all is skipped without running the model.
+      // A single note the user taps Transcribe on always goes to the model.
+      // The next note's audio is decoded and trimmed while the current one transcribes, and the
+      // full memory list is reloaded once at the end instead of after every note.
+      async function runWhisperOn(memories, { offerManualFallback = false, skipSilent = false } = {}) {
         if (state.whisperBusy) return showNotice('Whisper is already working…');
         const withAudio = memories.filter((m) => m.audioBlob);
         if (!withAudio.length) return showNotice('No recorded audio to transcribe.');
 
         state.whisperBusy = true;
+        await whisperWakeLock.hold();
         let done = 0;
         let empty = 0;
+        const batchStart = performance.now();
         try {
-          for (const mem of withAudio) {
+          let nextPrepared = prepareWhisperAudio(withAudio[0]);
+          for (let i = 0; i < withAudio.length; i++) {
+            const mem = withAudio[i];
             setWhisperButtonLabel(`Whisper ${done + 1}/${withAudio.length}`);
             showNotice(`Transcribing ${done + 1} of ${withAudio.length} on this device…`, 60000);
-            const text = await transcribeMemoryWithWhisper(mem);
+            const prepared = await nextPrepared;
+            nextPrepared = i + 1 < withAudio.length ? prepareWhisperAudio(withAudio[i + 1]) : null;
+            if (prepared.error) throw prepared.error;
+
+            const noteStart = performance.now();
+            let text = '';
+            if (!(prepared.silent && skipSilent)) {
+              const raw = await whisperClient.transcribe(prepared.audio, { model: state.whisperModel, language: whisperLanguageHint() });
+              text = collapseRepeatedPhrases(raw);
+            }
+            console.info(`[Whisper] note ${i + 1}/${withAudio.length}: ${(prepared.audio.length / 16000).toFixed(1)} s audio${prepared.silent ? ' (silent' + (skipSilent ? ', skipped)' : ')') : ''}, ${((performance.now() - noteStart) / 1000).toFixed(1)} s`);
             if (text) await applyWhisperTranscript(mem, text);
             else empty++;
             done++;
-            await refreshMemoriesFromDb();
+            updateQueuedCountBadge();
           }
+          console.info(`[Whisper] batch of ${withAudio.length} took ${((performance.now() - batchStart) / 1000).toFixed(1)} s`);
           await rebuildAllGraphLinks();
           await refreshMemoriesFromDb();
           showNotice(`Whisper transcribed ${done - empty} of ${withAudio.length}${empty ? ` (${empty} had no speech)` : ''}.`);
         } catch (err) {
           console.error('[Whisper]', err);
+          if (done > 0) { try { await rebuildAllGraphLinks(); } catch (_) {} }
           await refreshMemoriesFromDb();
           const firstRun = done === 0;
           showNotice(firstRun
@@ -2994,6 +3134,7 @@
           }
         } finally {
           state.whisperBusy = false;
+          await whisperWakeLock.release();
           setWhisperButtonLabel();
         }
       }
@@ -3001,7 +3142,7 @@
       async function handleUpgradeQueued() {
         const queued = state.memories.filter((m) => m.transcriptionTier === 'queued');
         if (!queued.length) return showNotice('No queued audio memories to upgrade.');
-        await runWhisperOn(queued, { offerManualFallback: true });
+        await runWhisperOn(queued, { offerManualFallback: true, skipSilent: true });
       }
 
       // Fallback when Whisper can't load: listen and type each queued transcript.
