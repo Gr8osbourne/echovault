@@ -3170,6 +3170,7 @@
       // model set-up and the whole first note.
       let whisperBatchLabel = '';
       let whisperLoading = false; // true while download/set-up progress owns the button label
+      let whisperNoticeStep = -1;
       function setWhisperButtonLabel(text) {
         whisperBatchLabel = text || '';
         el.upgradeQueuedLabel.textContent = text || 'Upgrade Queued';
@@ -3184,7 +3185,17 @@
           // take a while on a phone, so say that instead of leaving "100%" up.
           el.upgradeQueuedLabel.textContent = pct >= 100 ? 'Loading model…' : `Downloading ${pct}%`;
           el.speechApiStatus.textContent = pct >= 100 ? 'Whisper loading model…' : `Whisper ${mb(p.loaded)}/${mb(p.total)} MB`;
+          // The Whisper button is hidden in Instant Draft mode, so also show the download on a
+          // notice (every 5%), or a big first download looks like nothing is happening.
+          const step = pct >= 100 ? 20 : Math.floor(pct / 5);
+          if (step !== whisperNoticeStep) {
+            whisperNoticeStep = step;
+            showNotice(pct >= 100
+              ? 'Setting up the model on this phone…'
+              : `Downloading the model: ${pct}% of ${mb(p.total)} MB (first time only)`, 60000);
+          }
         } else if (p.type === 'ready') {
+          whisperNoticeStep = -1;
           whisperLoading = false;
           whisperLoadedDtype = p.dtype || null;
           el.upgradeQueuedLabel.textContent = whisperBatchLabel || 'Upgrade Queued';
@@ -3193,6 +3204,7 @@
             ? `Whisper ready (${p.device}${p.dtype ? ' ' + p.dtype : ''}${fellBack ? `, no ${p.wantedDtype} files` : ''})`
             : 'Whisper ready';
           if (fellBack) showNotice(`The ${p.wantedDtype} files aren't on the model's Hugging Face repo, so it's using ${p.dtype}.`, 6000);
+          else showNotice(`Model ready (${p.device}${p.dtype ? ' ' + p.dtype : ''}). Transcribing…`, 60000);
         }
       });
 
@@ -3244,6 +3256,7 @@
         let done = 0;
         let empty = 0;
         let timedOut = 0;
+        let keptOld = 0;
         const batchStart = performance.now();
         try {
           for (let i = 0; i < withAudio.length; i++) {
@@ -3283,6 +3296,7 @@
                 if (err.code !== 'timeout') throw err;
                 // Leave this note queued (it may work with a smaller model) and go on.
                 console.warn(`[Whisper] note ${i + 1} gave no answer within ${Math.round(timeoutMs / 1000)} s; skipped`);
+                if (mem.transcriptionTier !== 'queued') keptOld++;
                 timedOut++;
                 done++;
                 updateQueuedCountBadge();
@@ -3306,16 +3320,20 @@
           await refreshMemoriesFromDb();
           const extras = [];
           if (empty) extras.push(`${empty} had no speech`);
-          if (timedOut) extras.push(`${timedOut} took too long and stayed queued; try Whisper tiny for ${timedOut === 1 ? 'it' : 'them'}`);
+          if (timedOut) extras.push(keptOld === timedOut
+            ? `${timedOut} took too long, so ${timedOut === 1 ? 'it keeps its' : 'they keep their'} old text`
+            : `${timedOut} took too long and stayed queued; try Whisper tiny for ${timedOut === 1 ? 'it' : 'them'}`);
           showNotice(`Whisper transcribed ${done - empty - timedOut} of ${withAudio.length}${extras.length ? ` (${extras.join('; ')})` : ''}.`, extras.length ? 8000 : 3400);
         } catch (err) {
           console.error('[Whisper]', err);
           if (done > 0) { try { await rebuildAllGraphLinks(); } catch (_) {} }
           await refreshMemoriesFromDb();
           const firstRun = done === 0;
+          const why = String((err && err.message) || err).slice(0, 160);
+          el.speechApiStatus.textContent = `Whisper failed: ${why}`.slice(0, 80);
           showNotice(firstRun
-            ? 'Whisper could not load. The first run needs internet to download the model.'
-            : `Whisper stopped after ${done}: ${err.message}`, 6000);
+            ? `Whisper could not load this model, so the note keeps its old text. ${why}`
+            : `Whisper stopped after ${done}: ${why}`, 12000);
           if (firstRun && offerManualFallback && window.confirm('Whisper could not load. Type the queued transcripts manually instead?')) {
             await manualUpgradeQueued();
           }
