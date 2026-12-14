@@ -3017,8 +3017,7 @@
         return words.join(' ');
       }
 
-      // Decode + trim one note. Errors are returned, not thrown, so a prefetch that fails while
-      // the previous note is still transcribing doesn't become an unhandled rejection.
+      // Decode + trim one note. Errors are returned as { error } for the caller to throw.
       async function prepareWhisperAudio(mem) {
         try {
           const pcm = await decodeAudioBlobTo16kMono(mem.audioBlob);
@@ -3055,16 +3054,25 @@
         };
       })();
 
+      // The batch's own label ("Whisper 2/5"). Download progress shows over it for a while and
+      // must hand the button back once the model is ready, or "Downloading 100%" sticks through
+      // model set-up and the whole first note.
+      let whisperBatchLabel = '';
       function setWhisperButtonLabel(text) {
+        whisperBatchLabel = text || '';
         el.upgradeQueuedLabel.textContent = text || 'Upgrade Queued';
       }
 
       whisperClient.setProgressHandler((p) => {
         if (p.type === 'progress' && p.total) {
           const mb = (n) => (n / 1048576).toFixed(0);
-          setWhisperButtonLabel(`Downloading ${Math.round(p.progress)}%`);
-          el.speechApiStatus.textContent = `Whisper ${mb(p.loaded)}/${mb(p.total)} MB`;
+          const pct = Math.round(p.progress);
+          // After the download (or the cache read) the model still has to be set up, which can
+          // take a while on a phone, so say that instead of leaving "100%" up.
+          el.upgradeQueuedLabel.textContent = pct >= 100 ? 'Loading model…' : `Downloading ${pct}%`;
+          el.speechApiStatus.textContent = pct >= 100 ? 'Whisper loading model…' : `Whisper ${mb(p.loaded)}/${mb(p.total)} MB`;
         } else if (p.type === 'ready') {
+          el.upgradeQueuedLabel.textContent = whisperBatchLabel || 'Upgrade Queued';
           el.speechApiStatus.textContent = p.device ? `Whisper ready (${p.device})` : 'Whisper ready';
         }
       });
@@ -3083,8 +3091,10 @@
       // Upgrade (or re-transcribe) the given audio memories with on-device Whisper.
       // skipSilent: in a batch, a note with no sound at all is skipped without running the model.
       // A single note the user taps Transcribe on always goes to the model.
-      // The next note's audio is decoded and trimmed while the current one transcribes, and the
-      // full memory list is reloaded once at the end instead of after every note.
+      // Notes are decoded one at a time, right before each is transcribed: decoding the next note
+      // while the model runs was tried and dropped, because on a phone it holds two notes' audio
+      // next to the model and the memory pressure can freeze the device. The full memory list is
+      // reloaded once at the end instead of after every note.
       async function runWhisperOn(memories, { offerManualFallback = false, skipSilent = false } = {}) {
         if (state.whisperBusy) return showNotice('Whisper is already working…');
         const withAudio = memories.filter((m) => m.audioBlob);
@@ -3096,13 +3106,11 @@
         let empty = 0;
         const batchStart = performance.now();
         try {
-          let nextPrepared = prepareWhisperAudio(withAudio[0]);
           for (let i = 0; i < withAudio.length; i++) {
             const mem = withAudio[i];
             setWhisperButtonLabel(`Whisper ${done + 1}/${withAudio.length}`);
             showNotice(`Transcribing ${done + 1} of ${withAudio.length} on this device…`, 60000);
-            const prepared = await nextPrepared;
-            nextPrepared = i + 1 < withAudio.length ? prepareWhisperAudio(withAudio[i + 1]) : null;
+            const prepared = await prepareWhisperAudio(mem);
             if (prepared.error) throw prepared.error;
 
             const noteStart = performance.now();
