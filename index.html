@@ -2855,6 +2855,9 @@
           if (data.type !== 'transcribe') return;
           try {
             await load(data.model);
+            // Tell the page the model is loaded and this note is starting, so its time limit
+            // counts only transcription, never the download or model set-up.
+            self.postMessage({ type: 'started', id: data.id });
             const out = await asr(data.audio, {
               language: data.language || null,
               task: 'transcribe',
@@ -2890,13 +2893,20 @@
             }
             const job = pending.get(data.id);
             if (!job) return;
+            if (data.type === 'started') {
+              // Watchdog: if the model never answers (a stalled GPU job, or the worker killed for
+              // memory without an error event), stop the worker instead of waiting forever.
+              if (job.timeoutMs) job.timer = setTimeout(() => killWorker(job, data.id), job.timeoutMs);
+              return;
+            }
+            clearTimeout(job.timer);
             pending.delete(data.id);
             if (data.type === 'result') job.resolve(data.text);
             else job.reject(new Error(data.message));
           };
           worker.onerror = (e) => {
             const err = new Error(e.message || 'Whisper worker failed to start (offline?)');
-            pending.forEach((job) => job.reject(err));
+            pending.forEach((job) => { clearTimeout(job.timer); job.reject(err); });
             pending.clear();
             worker.terminate();
             worker = null;
@@ -2904,13 +2914,28 @@
           return worker;
         }
 
+        // Ends the worker and frees its memory. The timed-out note gets a 'timeout' error; any
+        // other waiting note gets a plain error. The next transcribe starts a fresh worker, which
+        // loads the model again from the browser cache.
+        function killWorker(timedOutJob, timedOutId) {
+          if (worker) { try { worker.terminate(); } catch (_) {} }
+          worker = null;
+          pending.forEach((job, id) => {
+            clearTimeout(job.timer);
+            const err = new Error(id === timedOutId ? 'Whisper took too long on this note' : 'Whisper was restarted');
+            if (id === timedOutId) err.code = 'timeout';
+            job.reject(err);
+          });
+          pending.clear();
+        }
+
         return {
           setProgressHandler(fn) { onProgress = fn; },
-          transcribe(audio, { model, language }) {
+          transcribe(audio, { model, language, timeoutMs = 0 }) {
             const w = ensureWorker();
             const id = ++seq;
             return new Promise((resolve, reject) => {
-              pending.set(id, { resolve, reject });
+              pending.set(id, { resolve, reject, timeoutMs, timer: null });
               w.postMessage({ type: 'transcribe', id, audio, model, language }, [audio.buffer]);
             });
           }
@@ -3028,32 +3053,9 @@
         }
       }
 
-      // Hold a screen wake lock while a batch runs, so Android doesn't dim the screen and
-      // throttle the page mid-queue. The browser drops the lock when the page is hidden, so it is
-      // taken again when the page comes back.
-      const whisperWakeLock = (() => {
-        let sentinel = null;
-        let wanted = false;
-        async function acquire() {
-          if (!wanted || sentinel || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
-          try {
-            const s = await navigator.wakeLock.request('screen');
-            if (!wanted) { try { await s.release(); } catch (_) {} return; }
-            sentinel = s;
-            s.addEventListener('release', () => { if (sentinel === s) sentinel = null; });
-          } catch (_) { /* not allowed or unsupported: carry on without it */ }
-        }
-        document.addEventListener('visibilitychange', acquire);
-        return {
-          async hold() { wanted = true; await acquire(); },
-          async release() {
-            wanted = false;
-            const s = sentinel;
-            sentinel = null;
-            if (s) { try { await s.release(); } catch (_) {} }
-          }
-        };
-      })();
+      // No screen wake lock: an earlier version of this branch held one during a batch, and a
+      // Pixel phone froze twice running Whisper base. Without it the phone can dim and Chrome can
+      // slow the page, as on main. Don't add it back without testing base on a phone.
 
       // The batch's own label ("Whisper 2/5"). Download progress shows over it for a while and
       // must hand the button back once the model is ready, or "Downloading 100%" sticks through
@@ -3116,9 +3118,9 @@
         if (!withAudio.length) return showNotice('No recorded audio to transcribe.');
 
         state.whisperBusy = true;
-        await whisperWakeLock.hold();
         let done = 0;
         let empty = 0;
+        let timedOut = 0;
         const batchStart = performance.now();
         try {
           for (let i = 0; i < withAudio.length; i++) {
@@ -3131,7 +3133,22 @@
             const noteStart = performance.now();
             let text = '';
             if (!(prepared.silent && skipSilent)) {
-              const raw = await whisperClient.transcribe(prepared.audio, { model: state.whisperModel, language: whisperLanguageHint() });
+              const audioSecs = prepared.audio.length / 16000;
+              // Generous: 60 s plus 5 s per second of audio, counted from when the model is
+              // loaded. Base on a phone's CPU runs well inside this.
+              const timeoutMs = Math.round(60000 + audioSecs * 5000);
+              let raw = '';
+              try {
+                raw = await whisperClient.transcribe(prepared.audio, { model: state.whisperModel, language: whisperLanguageHint(), timeoutMs });
+              } catch (err) {
+                if (err.code !== 'timeout') throw err;
+                // Leave this note queued (it may work with a smaller model) and go on.
+                console.warn(`[Whisper] note ${i + 1} gave no answer within ${Math.round(timeoutMs / 1000)} s; skipped`);
+                timedOut++;
+                done++;
+                updateQueuedCountBadge();
+                continue;
+              }
               text = collapseRepeatedPhrases(raw);
             }
             console.info(`[Whisper] note ${i + 1}/${withAudio.length}: ${(prepared.audio.length / 16000).toFixed(1)} s audio${prepared.silent ? ' (silent' + (skipSilent ? ', skipped)' : ')') : ''}, ${((performance.now() - noteStart) / 1000).toFixed(1)} s`);
@@ -3139,11 +3156,17 @@
             else { empty++; await markNoSpeech(mem); }
             done++;
             updateQueuedCountBadge();
+            // A short pause between notes lets the phone's screen and other apps catch up
+            // between model runs, instead of running the GPU or CPU flat out for the whole batch.
+            if (i + 1 < withAudio.length) await new Promise((r) => setTimeout(r, 500));
           }
           console.info(`[Whisper] batch of ${withAudio.length} took ${((performance.now() - batchStart) / 1000).toFixed(1)} s`);
           await rebuildAllGraphLinks();
           await refreshMemoriesFromDb();
-          showNotice(`Whisper transcribed ${done - empty} of ${withAudio.length}${empty ? ` (${empty} had no speech)` : ''}.`);
+          const extras = [];
+          if (empty) extras.push(`${empty} had no speech`);
+          if (timedOut) extras.push(`${timedOut} took too long and stayed queued; try Whisper tiny for ${timedOut === 1 ? 'it' : 'them'}`);
+          showNotice(`Whisper transcribed ${done - empty - timedOut} of ${withAudio.length}${extras.length ? ` (${extras.join('; ')})` : ''}.`, extras.length ? 8000 : 3400);
         } catch (err) {
           console.error('[Whisper]', err);
           if (done > 0) { try { await rebuildAllGraphLinks(); } catch (_) {} }
@@ -3157,7 +3180,6 @@
           }
         } finally {
           state.whisperBusy = false;
-          await whisperWakeLock.release();
           setWhisperButtonLabel();
         }
       }
