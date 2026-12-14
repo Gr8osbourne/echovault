@@ -2862,6 +2862,7 @@
       }
       let whisperLoadedDtype = null; // precision the worker last loaded, for the note's badge
       let whisperDetectedLang = null; // language auto-detect picked for the last note
+      let whisperExactUsed = false; // the last note used Mesolitica's exact-words task
 
       const WHISPER_WORKER_SRC = `
         import { pipeline, env, Tensor } from '${TRANSFORMERS_URL}';
@@ -2875,9 +2876,12 @@
         // Cap Whisper's output per 30 s window from the audio's length, so a silent or noisy
         // note can't loop to the 448-token limit. Malay splits into more tokens per word than
         // English, so the allowance is generous: ~12 tokens/s plus headroom.
-        function maxNewTokensFor(samples) {
+        function maxNewTokensFor(samples, precise = false) {
           const secs = Math.min(samples / 16000, 30);
-          return Math.max(48, Math.min(440, Math.ceil(secs * 12) + 32));
+          // Exact-words mode writes two timestamp tokens around every word, so it needs about
+          // three times the room.
+          const perSec = precise ? 36 : 12;
+          return Math.max(48, Math.min(440, Math.ceil(secs * perSec) + 32));
         }
 
         // Transformers.js has no Whisper language detection: with no language it silently uses
@@ -2966,18 +2970,33 @@
               // Long enough that ordinary speech, Malay reduplication included, is untouched.
               no_repeat_ngram_size: 6
             };
-            const run = async (lang) => {
-              const out = await asr(data.audio, { ...opts, language: lang });
-              return ((Array.isArray(out) ? out.map((o) => o.text).join(' ') : out.text) || '').trim();
+            const run = async (lang, precise = false) => {
+              const o2 = precise
+                ? { ...opts, task: 'transcribeprecise', return_timestamps: true,
+                    max_new_tokens: maxNewTokensFor(data.audio.length, true) }
+                : opts;
+              const out = await asr(data.audio, { ...o2, language: lang });
+              const t = (Array.isArray(out) ? out.map((o) => o.text).join(' ') : out.text) || '';
+              // Drop any <|...|> token text left in the output and tidy the spaces.
+              return t.replace(/<\\|[^|>]*\\|>/g, ' ').replace(/\\s+/g, ' ').trim();
             };
-            let text = await run(language);
+            // Mesolitica small: its training data pairs English speech with Malay text under the
+            // <|ms|> token, so plain 'transcribe' with Malay translates English phrases into Malay.
+            // Its 'transcribeprecise' task (word-level timestamps, force-aligned to the audio)
+            // should keep the words as spoken; plain transcribe is the fallback.
+            let exact = false;
+            let text = '';
+            if (data.precise) {
+              try { text = await run(language, true); exact = !!text; } catch (_) { text = ''; }
+            }
+            if (!text) text = await run(language);
             // Auto-detect guessed and got nothing back: try the other language once.
             if (!text && data.language === 'detect') {
               language = language === 'english' ? 'malay' : 'english';
               text = await run(language);
               self.postMessage({ type: 'detected', id: data.id, language });
             }
-            self.postMessage({ type: 'result', id: data.id, text: (text || '').trim() });
+            self.postMessage({ type: 'result', id: data.id, text: (text || '').trim(), exact });
           } catch (err) {
             self.postMessage({ type: 'error', id: data.id, message: String((err && err.message) || err) });
           }
@@ -3010,7 +3029,7 @@
             }
             clearTimeout(job.timer);
             pending.delete(data.id);
-            if (data.type === 'result') job.resolve(data.text);
+            if (data.type === 'result') { whisperExactUsed = !!data.exact; job.resolve(data.text); }
             else job.reject(new Error(data.message));
           };
           worker.onerror = (e) => {
@@ -3040,12 +3059,12 @@
 
         return {
           setProgressHandler(fn) { onProgress = fn; },
-          transcribe(audio, { model, language, timeoutMs = 0, cpuOnly = false, cpuDtypes = null }) {
+          transcribe(audio, { model, language, timeoutMs = 0, cpuOnly = false, cpuDtypes = null, precise = false }) {
             const w = ensureWorker();
             const id = ++seq;
             return new Promise((resolve, reject) => {
               pending.set(id, { resolve, reject, timeoutMs, timer: null });
-              w.postMessage({ type: 'transcribe', id, audio, model, language, cpuOnly, cpuDtypes }, [audio.buffer]);
+              w.postMessage({ type: 'transcribe', id, audio, model, language, cpuOnly, cpuDtypes, precise }, [audio.buffer]);
             });
           }
         };
@@ -3223,7 +3242,7 @@
         mem.transcriptionTier = 'upgraded';
         mem.transcribedBy = state.whisperModel.split('/').pop() +
           (isMalayWhisper(state.whisperModel)
-            ? `${whisperLoadedDtype ? ' ' + whisperLoadedDtype : ''}${malayLang === 'auto' ? ` auto:${whisperDetectedLang === 'english' ? 'en' : 'ms'}` : ''}`
+            ? `${whisperLoadedDtype ? ' ' + whisperLoadedDtype : ''}${malayLang === 'auto' ? ` auto:${whisperDetectedLang === 'english' ? 'en' : 'ms'}` : ''}${whisperExactUsed ? ' exact' : ''}`
             : '');
         delete mem.noSpeech;
         mem.entities = extractEntities(text);
@@ -3292,12 +3311,14 @@
               try {
                 const malay = isMalayWhisper(state.whisperModel);
                 whisperDetectedLang = null;
+                whisperExactUsed = false;
                 raw = await whisperClient.transcribe(prepared.audio, {
                   model: state.whisperModel,
                   language: malay && malayLang === 'auto' ? 'detect' : whisperLanguageHint(),
                   timeoutMs,
                   cpuOnly: WHISPER_CPU_ONLY || malay,
-                  cpuDtypes: malay ? malayCpuDtypes(state.whisperModel) : null
+                  cpuDtypes: malay ? malayCpuDtypes(state.whisperModel) : null,
+                  precise: state.whisperModel === 'euqifar/malaysian-whisper-small-onnx'
                 });
               } catch (err) {
                 if (err.code !== 'timeout') throw err;
