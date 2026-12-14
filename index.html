@@ -1980,7 +1980,7 @@
         const body = document.createElement('p');
         const isDone = Boolean(memory.doneAt);
         body.className = `text-sm leading-relaxed ${isDone ? 'text-ev-muted line-through' : 'text-ev-text'}`;
-        body.textContent = memory.transcript;
+        body.textContent = memory.noSpeech && memory.transcript === QUEUED_PLACEHOLDER ? NO_SPEECH_PLACEHOLDER : memory.transcript;
         if (checkable) {
           const row = document.createElement('div');
           row.className = 'flex items-start gap-2.5';
@@ -3092,12 +3092,16 @@
         await dbApi.put(mem);
       }
 
+      const QUEUED_PLACEHOLDER = '[Audio queued for transcription]';
+      const NO_SPEECH_PLACEHOLDER = '[No speech found in this recording]';
+
       // A queued note Whisper found no speech in (silent, or the model returned nothing). It keeps
       // its audio and stays a 'queued' memory (never deleted), but leaves the Upgrade Queued count
       // and batch, and its card says "no speech". Its card's Transcribe still runs the model.
       async function markNoSpeech(mem) {
         if (mem.transcriptionTier !== 'queued' || mem.noSpeech) return;
         mem.noSpeech = true;
+        if (mem.transcript === QUEUED_PLACEHOLDER) mem.transcript = NO_SPEECH_PLACEHOLDER;
         await dbApi.put(mem);
       }
 
@@ -3205,7 +3209,7 @@
             audio.play().catch(() => {});
           }
 
-          const hint = mem.transcript === '[Audio queued for transcription]' ? '' : mem.transcript;
+          const hint = mem.transcript === QUEUED_PLACEHOLDER || mem.transcript === NO_SPEECH_PLACEHOLDER ? '' : mem.transcript;
           const entered = window.prompt(
             `Manual transcript (${formatRelativeAge(mem.createdAt)}):\nListen and type what was said:`,
             hint
