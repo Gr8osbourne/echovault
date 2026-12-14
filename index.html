@@ -1370,7 +1370,7 @@
       // Queued count from the in-memory list (no IndexedDB read), so a Whisper batch can update
       // it after each note without reloading every memory.
       function updateQueuedCountBadge() {
-        const queuedCount = state.memories.filter((m) => m.transcriptionTier === 'queued').length;
+        const queuedCount = state.memories.filter(isWaitingForWhisper).length;
         if (queuedCount > 0) {
           el.upgradeQueuedBtn.classList.remove('hidden');
           el.upgradeQueuedBtn.classList.add('inline-flex');
@@ -1932,7 +1932,7 @@
           <div class="flex items-center gap-2 flex-wrap">
             ${headerPrefix ? `<span class="text-ev-text">${escapeHtml(headerPrefix)}</span>` : ''}
             <span>${formatRelativeAge(memory.createdAt)}</span>
-            <span class="px-1.5 py-0.5 rounded bg-ev-bg border border-ev-border text-[10px]">${escapeHtml(memory.transcribedBy ? `${memory.transcriptionTier} · ${memory.transcribedBy}` : memory.transcriptionTier)}</span>
+            <span class="px-1.5 py-0.5 rounded bg-ev-bg border border-ev-border text-[10px]">${escapeHtml(memory.noSpeech && memory.transcriptionTier === 'queued' ? 'no speech' : memory.transcribedBy ? `${memory.transcriptionTier} · ${memory.transcribedBy}` : memory.transcriptionTier)}</span>
             ${via1Hop ? `<span class="px-1.5 py-0.5 rounded bg-ev-purple/15 text-ev-purple border border-ev-purple/30 text-[10px]">1-Hop: ${escapeHtml(hopReason)}</span>` : ''}
           </div>
           <div class="flex items-center gap-2" title="Graceful warmth score: ${effWarmth.toFixed(2)}">
@@ -2991,9 +2991,10 @@
         return { audio: pcm.slice(from, to), silent: false, trimmedFrom: from, trimmedTo: to };
       }
 
-      // Belt and braces for the token cap: if Whisper still repeats a phrase of up to 8 words
-      // four or more times in a row, keep one copy. Two or three repeats are left alone, since
-      // people do say "ok ok" or "jom jom jom".
+      // Belt and braces for the token cap: if Whisper repeats a phrase of 2 to 8 words three or
+      // more times in a row ("saya akan beritahu saya saya akan beritahu saya ..."), or one word
+      // four or more times, keep one copy. Shorter runs are left alone, since people do say
+      // "ok ok" or "jom jom jom".
       function collapseRepeatedPhrases(text) {
         let words = String(text || '').split(/\s+/).filter(Boolean);
         const norm = (w) => w.toLowerCase().replace(/[.,!?;:"'()]+/g, '');
@@ -3001,13 +3002,13 @@
         while (changed) {
           changed = false;
           for (let n = 1; n <= 8 && !changed; n++) {
-            for (let i = 0; i + n * 4 <= words.length && !changed; i++) {
+            for (let i = 0; i + n * (n === 1 ? 4 : 3) <= words.length && !changed; i++) {
               const phrase = words.slice(i, i + n).map(norm).join(' ');
               if (!phrase) continue;
               let reps = 1;
               while (i + (reps + 1) * n <= words.length &&
                      words.slice(i + reps * n, i + (reps + 1) * n).map(norm).join(' ') === phrase) reps++;
-              if (reps >= 4) {
+              if (reps >= (n === 1 ? 4 : 3)) {
                 words = words.slice(0, i + n).concat(words.slice(i + reps * n));
                 changed = true;
               }
@@ -3084,8 +3085,22 @@
         mem.transcript = text;
         mem.transcriptionTier = 'upgraded';
         mem.transcribedBy = state.whisperModel.split('/').pop();
+        delete mem.noSpeech;
         mem.entities = extractEntities(text);
         await dbApi.put(mem);
+      }
+
+      // A queued note Whisper found no speech in (silent, or the model returned nothing). It keeps
+      // its audio and stays a 'queued' memory (never deleted), but leaves the Upgrade Queued count
+      // and batch, and its card says "no speech". Its card's Transcribe still runs the model.
+      async function markNoSpeech(mem) {
+        if (mem.transcriptionTier !== 'queued' || mem.noSpeech) return;
+        mem.noSpeech = true;
+        await dbApi.put(mem);
+      }
+
+      function isWaitingForWhisper(m) {
+        return m.transcriptionTier === 'queued' && !m.noSpeech;
       }
 
       // Upgrade (or re-transcribe) the given audio memories with on-device Whisper.
@@ -3121,7 +3136,7 @@
             }
             console.info(`[Whisper] note ${i + 1}/${withAudio.length}: ${(prepared.audio.length / 16000).toFixed(1)} s audio${prepared.silent ? ' (silent' + (skipSilent ? ', skipped)' : ')') : ''}, ${((performance.now() - noteStart) / 1000).toFixed(1)} s`);
             if (text) await applyWhisperTranscript(mem, text);
-            else empty++;
+            else { empty++; await markNoSpeech(mem); }
             done++;
             updateQueuedCountBadge();
           }
@@ -3148,7 +3163,7 @@
       }
 
       async function handleUpgradeQueued() {
-        const queued = state.memories.filter((m) => m.transcriptionTier === 'queued');
+        const queued = state.memories.filter(isWaitingForWhisper);
         if (!queued.length) return showNotice('No queued audio memories to upgrade.');
         await runWhisperOn(queued, { offerManualFallback: true, skipSilent: true });
       }
