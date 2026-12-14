@@ -204,6 +204,28 @@
           <option value="euqifar/malaysian-whisper-base-onnx">Malaysian base (Mesolitica)</option>
         </select>
 
+        <!-- Malaysian model precision: shown only when that model is picked -->
+        <select
+          id="malayPrecisionSelect"
+          title="Malaysian base model size. Full size may be a little more accurate; the smaller one downloads and runs lighter."
+          aria-label="Malaysian model size"
+          class="hidden px-2 py-1.5 rounded-lg text-xs font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-muted hover:text-ev-text focus:outline-none focus:border-ev-amber/60 transition"
+        >
+          <option value="q8">Smaller (q8)</option>
+          <option value="fp32">Full size (fp32)</option>
+        </select>
+
+        <!-- Malaysian model language: shown only when that model is picked. Always transcribes, never translates. -->
+        <select
+          id="malayLangSelect"
+          title="Language for the Malaysian base model. Follow picker uses the BM/EN choice on the left; Auto-detect lets the model work out the language, which suits notes that mix Malay and English. It always writes the words as spoken and never translates."
+          aria-label="Malaysian model language"
+          class="hidden px-2 py-1.5 rounded-lg text-xs font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-muted hover:text-ev-text focus:outline-none focus:border-ev-amber/60 transition"
+        >
+          <option value="picker">Lang: follow picker</option>
+          <option value="auto">Lang: auto-detect</option>
+        </select>
+
         <!-- Tier 2 Capture Mode Toggle -->
         <button
           id="tierToggleBtn"
@@ -1248,6 +1270,8 @@
         memoryCountBadge: document.getElementById('memoryCountBadge'),
         speechLangSelect: document.getElementById('speechLangSelect'),
         whisperModelSelect: document.getElementById('whisperModelSelect'),
+        malayPrecisionSelect: document.getElementById('malayPrecisionSelect'),
+        malayLangSelect: document.getElementById('malayLangSelect'),
         upgradeQueuedLabel: document.getElementById('upgradeQueuedLabel'),
         openNotesBtn: document.getElementById('openNotesBtn'),
         notesDrawer: document.getElementById('notesDrawer'),
@@ -2813,10 +2837,21 @@
       const WHISPER_MODEL_KEY = 'echovault.whisperModel';
       // Mesolitica's Malaysian Whisper base (trained on Malay and Manglish), converted to ONNX and
       // hosted on Rafique's own Hugging Face repo. It has no q4 decoder for the GPU path, so it always
-      // runs on the CPU, tries q8 first and falls back to the full-size fp32 files if q8 isn't uploaded.
+      // runs on the CPU, in q8 (falls back to fp32 if q8 is missing) or full-size fp32 by choice.
       const MALAY_WHISPER_MODEL = 'euqifar/malaysian-whisper-base-onnx';
       const WHISPER_MODELS = ['onnx-community/whisper-tiny', 'onnx-community/whisper-base', 'onnx-community/whisper-small', MALAY_WHISPER_MODEL];
       function isMalayWhisper(model) { return model === MALAY_WHISPER_MODEL; }
+      // Size of the Malaysian model to run: 'q8' (default, falls back to fp32 if missing) or 'fp32'.
+      const MALAY_PRECISION_KEY = 'echovault.malayPrecision';
+      let malayPrecision = 'q8';
+      try { if (localStorage.getItem(MALAY_PRECISION_KEY) === 'fp32') malayPrecision = 'fp32'; } catch (_) {}
+      // Language for the Malaysian model: 'picker' follows the BM/EN picker, 'auto' lets Whisper
+      // detect it. Both transcribe as spoken; the worker always uses task 'transcribe', never 'translate'.
+      const MALAY_LANG_KEY = 'echovault.malayLang';
+      let malayLang = 'picker';
+      try { if (localStorage.getItem(MALAY_LANG_KEY) === 'auto') malayLang = 'auto'; } catch (_) {}
+      function malayCpuDtypes() { return malayPrecision === 'fp32' ? ['fp32'] : ['q8', 'fp32']; }
+      let whisperLoadedDtype = null; // precision the worker last loaded, for the note's badge
 
       const WHISPER_WORKER_SRC = `
         import { pipeline, env } from '${TRANSFORMERS_URL}';
@@ -2825,6 +2860,7 @@
         let loadedModel = null;
         let loadedDevice = null;
         let loadedDtype = null;
+        let loadedKey = null;
 
         // Cap Whisper's output per 30 s window from the audio's length, so a silent or noisy
         // note can't loop to the 448-token limit. Malay splits into more tokens per word than
@@ -2835,7 +2871,8 @@
         }
 
         async function load(model, cpuOnly, cpuDtypes) {
-          if (asr && loadedModel === model && (!cpuOnly || loadedDevice === 'CPU')) return;
+          const key = model + '|' + (cpuDtypes && cpuDtypes.length ? cpuDtypes.join(',') : '');
+          if (asr && loadedKey === key && (!cpuOnly || loadedDevice === 'CPU')) return;
           if (asr && asr.dispose) { try { await asr.dispose(); } catch (_) {} }
           asr = null;
           const progress_callback = (p) => {
@@ -2865,6 +2902,7 @@
             if (!asr) throw lastErr;
           }
           loadedModel = model;
+          loadedKey = key;
           self.postMessage({ type: 'ready', model, device: loadedDevice, dtype: loadedDtype });
         }
 
@@ -3101,6 +3139,7 @@
           el.speechApiStatus.textContent = pct >= 100 ? 'Whisper loading model…' : `Whisper ${mb(p.loaded)}/${mb(p.total)} MB`;
         } else if (p.type === 'ready') {
           whisperLoading = false;
+          whisperLoadedDtype = p.dtype || null;
           el.upgradeQueuedLabel.textContent = whisperBatchLabel || 'Upgrade Queued';
           el.speechApiStatus.textContent = p.device ? `Whisper ready (${p.device}${p.dtype ? ' ' + p.dtype : ''})` : 'Whisper ready';
         }
@@ -3112,7 +3151,10 @@
         }
         mem.transcript = text;
         mem.transcriptionTier = 'upgraded';
-        mem.transcribedBy = state.whisperModel.split('/').pop();
+        mem.transcribedBy = state.whisperModel.split('/').pop() +
+          (isMalayWhisper(state.whisperModel)
+            ? `${whisperLoadedDtype ? ' ' + whisperLoadedDtype : ''}${malayLang === 'auto' ? ' auto' : ''}`
+            : '');
         delete mem.noSpeech;
         mem.entities = extractEntities(text);
         await dbApi.put(mem);
@@ -3178,10 +3220,10 @@
                 const malay = isMalayWhisper(state.whisperModel);
                 raw = await whisperClient.transcribe(prepared.audio, {
                   model: state.whisperModel,
-                  language: malay ? 'malay' : whisperLanguageHint(),
+                  language: malay && malayLang === 'auto' ? null : whisperLanguageHint(),
                   timeoutMs,
                   cpuOnly: WHISPER_CPU_ONLY || malay,
-                  cpuDtypes: malay ? ['q8', 'fp32'] : null
+                  cpuDtypes: malay ? malayCpuDtypes() : null
                 });
               } catch (err) {
                 if (err.code !== 'timeout') throw err;
@@ -3398,8 +3440,31 @@
 
       state.whisperModel = loadWhisperModel();
       el.whisperModelSelect.value = state.whisperModel;
+      el.malayPrecisionSelect.value = malayPrecision;
+      el.malayLangSelect.value = malayLang;
+      const syncMalayPrecisionVisibility = () => {
+        const hide = !isMalayWhisper(state.whisperModel);
+        el.malayPrecisionSelect.classList.toggle('hidden', hide);
+        el.malayLangSelect.classList.toggle('hidden', hide);
+      };
+      el.malayLangSelect.addEventListener('change', () => {
+        malayLang = el.malayLangSelect.value === 'auto' ? 'auto' : 'picker';
+        try { localStorage.setItem(MALAY_LANG_KEY, malayLang); } catch (_) {}
+        showNotice(malayLang === 'auto'
+          ? 'Malaysian base: auto-detects Malay or English, writes words as spoken.'
+          : 'Malaysian base: uses the BM/EN picker.');
+      });
+      syncMalayPrecisionVisibility();
+      el.malayPrecisionSelect.addEventListener('change', () => {
+        malayPrecision = el.malayPrecisionSelect.value === 'fp32' ? 'fp32' : 'q8';
+        try { localStorage.setItem(MALAY_PRECISION_KEY, malayPrecision); } catch (_) {}
+        showNotice(malayPrecision === 'fp32'
+          ? 'Malaysian base: full size (fp32), about 400 MB on first use.'
+          : 'Malaysian base: smaller (q8).');
+      });
       el.whisperModelSelect.addEventListener('change', () => {
         state.whisperModel = el.whisperModelSelect.value;
+        syncMalayPrecisionVisibility();
         try { localStorage.setItem(WHISPER_MODEL_KEY, state.whisperModel); } catch (_) {}
         showNotice(`Whisper model: ${state.whisperModel.split('/').pop()} (downloads on first use).`);
       });
