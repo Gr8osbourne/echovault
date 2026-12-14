@@ -2852,7 +2852,14 @@
       const MALAY_LANG_KEY = 'echovault.malayLang';
       let malayLang = 'picker';
       try { if (localStorage.getItem(MALAY_LANG_KEY) === 'auto') malayLang = 'auto'; } catch (_) {}
-      function malayCpuDtypes() { return malayPrecision === 'fp32' ? ['fp32'] : ['q8', 'fp32']; }
+      // Malaysian small in full size is over 1.1 GB, more than a phone's browser could load on
+      // Dec 14, 2026 (Pixel 10 Pro: "could not load"). On phones it runs q8 only, with no fp32
+      // fallback, so a failed q8 load never starts a 1.1 GB download.
+      function malayFp32TooBig(model) { return WHISPER_CPU_ONLY && /small/.test(model); }
+      function malayCpuDtypes(model) {
+        if (malayFp32TooBig(model)) return ['q8'];
+        return malayPrecision === 'fp32' ? ['fp32'] : ['q8', 'fp32'];
+      }
       let whisperLoadedDtype = null; // precision the worker last loaded, for the note's badge
       let whisperDetectedLang = null; // language auto-detect picked for the last note
 
@@ -3290,7 +3297,7 @@
                   language: malay && malayLang === 'auto' ? 'detect' : whisperLanguageHint(),
                   timeoutMs,
                   cpuOnly: WHISPER_CPU_ONLY || malay,
-                  cpuDtypes: malay ? malayCpuDtypes() : null
+                  cpuDtypes: malay ? malayCpuDtypes(state.whisperModel) : null
                 });
               } catch (err) {
                 if (err.code !== 'timeout') throw err;
@@ -3332,7 +3339,7 @@
           const why = String((err && err.message) || err).slice(0, 160);
           el.speechApiStatus.textContent = `Whisper failed: ${why}`.slice(0, 80);
           showNotice(firstRun
-            ? `Whisper could not load this model, so the note keeps its old text. ${why}`
+            ? `Whisper could not load this model (${why}). The note keeps its old text.`
             : `Whisper stopped after ${done}: ${why}`, 12000);
           if (firstRun && offerManualFallback && window.confirm('Whisper could not load. Type the queued transcripts manually instead?')) {
             await manualUpgradeQueued();
@@ -3518,6 +3525,13 @@
         const hide = !isMalayWhisper(state.whisperModel);
         el.malayPrecisionSelect.classList.toggle('hidden', hide);
         el.malayLangSelect.classList.toggle('hidden', hide);
+        const tooBig = malayFp32TooBig(state.whisperModel);
+        const fp32Opt = el.malayPrecisionSelect.querySelector('option[value="fp32"]');
+        if (fp32Opt) {
+          fp32Opt.disabled = tooBig;
+          fp32Opt.textContent = tooBig ? 'Full size (too big for phone)' : 'Full size (fp32)';
+        }
+        el.malayPrecisionSelect.value = tooBig ? 'q8' : malayPrecision;
       };
       el.malayLangSelect.addEventListener('change', () => {
         malayLang = el.malayLangSelect.value === 'auto' ? 'auto' : 'picker';
