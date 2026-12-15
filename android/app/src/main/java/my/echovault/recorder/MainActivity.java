@@ -10,12 +10,15 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -56,9 +59,11 @@ public class MainActivity extends Activity {
         Reminders.createChannel(this);
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(0xFF0B0D10);
+        rootView = root;
+        int startBg = ThemeColors.isDark(this) ? 0xFF121316 : 0xFFF8F9FB;
+        root.setBackgroundColor(startBg);
         web = new WebView(this);
-        web.setBackgroundColor(0xFF0B0D10);
+        web.setBackgroundColor(startBg);
         root.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         applyInsets(root);
         setContentView(root);
@@ -281,6 +286,29 @@ public class MainActivity extends Activity {
         }
         pendingFileCallback.onReceiveValue(result);
         pendingFileCallback = null;
+    }
+
+    private View rootView;
+
+    /** Called from the page once it has picked its colours. */
+    void setSystemBars(String color, boolean lightBars) {
+        try {
+            int c = Color.parseColor(color);
+            if (rootView != null) rootView.setBackgroundColor(c);
+            if (web != null) web.setBackgroundColor(c);
+        } catch (IllegalArgumentException ignored) {
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && getWindow().getInsetsController() != null) {
+            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            getWindow().getInsetsController().setSystemBarsAppearance(lightBars ? mask : 0, mask);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // Dark theme switched on or off (uiMode is handled here, so the page isn't reloaded).
+        if (web != null) web.evaluateJavascript("window.__evApplyTheme && window.__evApplyTheme()", null);
     }
 
     private void applyInsets(View root) {

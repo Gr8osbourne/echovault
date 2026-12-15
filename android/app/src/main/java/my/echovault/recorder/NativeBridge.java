@@ -373,6 +373,18 @@ final class NativeBridge {
         Reminders.cancel(activity, id);
     }
 
+    /** The phone's Material You colours and whether dark theme is on (JSON). */
+    @JavascriptInterface
+    public String themeColors() {
+        return ThemeColors.get(activity).toString();
+    }
+
+    /** Colours the strips behind the status and navigation bars to match the page. */
+    @JavascriptInterface
+    public void setSystemBars(String color, boolean lightBars) {
+        main.post(() -> activity.setSystemBars(color, lightBars));
+    }
+
     /** Whether reminders can ring: exact alarms, notifications, the Reminders category, battery. */
     @JavascriptInterface
     public String reminderStatus() {

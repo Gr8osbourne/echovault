@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#0B0D10" />
+  <meta name="theme-color" content="#121316" />
   <!-- Installable app: home-screen icon + long-press "Record note" shortcuts (manifest.webmanifest) -->
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
@@ -13,10 +13,10 @@
   <meta name="apple-mobile-web-app-title" content="EchoVault" />
   <title>EchoVault v2.1 — Personal Memory & Action Router</title>
 
-  <!-- Fonts: Inter & JetBrains Mono -->
+  <!-- Fonts: Roboto Flex (Material 3) & JetBrains Mono. Offline, the phone's own Roboto is used. -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,400..800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
 
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -26,38 +26,51 @@
       theme: {
         extend: {
           fontFamily: {
-            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            sans: ['"Roboto Flex"', 'Roboto', 'system-ui', '-apple-system', 'sans-serif'],
             mono: ['JetBrains Mono', 'monospace'],
           },
+          // Material 3 colour roles, set as CSS variables (light/dark, and the phone's wallpaper
+          // colours in the Android app). The old names stay so the markup didn't have to change:
+          // bg = surface, surface = surface container, cyan = primary, purple = secondary,
+          // emerald = tertiary, coral = error, border = outline variant.
           colors: {
-            ev: {
-              bg: '#0B0D10',
-              surface: '#151921',
-              surfaceHover: '#1B202B',
-              border: '#232936',
-              text: '#F4F6F8',
-              muted: '#8B95A5',
-              coral: '#FF5A36',
-              cyan: '#38BDF8',
-              amber: '#FBBF24',
-              purple: '#A78BFA',
-              emerald: '#34D399',
-            },
+            ev: Object.fromEntries(['bg', 'surface', 'surfaceHover', 'surfaceHighest', 'border', 'text', 'muted', 'coral', 'cyan', 'amber', 'purple', 'emerald',
+              'onPrimary', 'primaryContainer', 'onPrimaryContainer', 'secondaryContainer', 'onSecondaryContainer']
+              .map((k) => [k, `rgb(var(--ev-${k}) / <alpha-value>)`])),
           },
+          // Material 3 shapes: 12 dp small, 16 dp medium, 28 dp large (sheets, dialogs).
+          borderRadius: { lg: '12px', xl: '16px', '2xl': '28px' },
         },
       },
     };
   </script>
 
+
   <style>
-    :root {
+    /* Material 3 baseline palettes (used in a browser, or on phones older than Android 12).
+       In the Android app, applyTheme() replaces these with the wallpaper colours. Values are
+       "R G B" so Tailwind can add opacity. */
+    :root, html.light {
+      color-scheme: light;
+      --ev-bg: 248 249 255; --ev-surface: 236 238 244; --ev-surfaceHover: 230 232 238; --ev-surfaceHighest: 224 226 232;
+      --ev-border: 195 199 207; --ev-text: 25 28 32; --ev-muted: 67 71 78;
+      --ev-cyan: 0 99 154; --ev-onPrimary: 255 255 255; --ev-primaryContainer: 206 229 255; --ev-onPrimaryContainer: 0 29 50;
+      --ev-purple: 81 96 114; --ev-secondaryContainer: 213 228 247; --ev-onSecondaryContainer: 14 29 42;
+      --ev-emerald: 0 106 96; --ev-amber: 140 80 0; --ev-coral: 186 26 26;
+    }
+    html.dark {
       color-scheme: dark;
+      --ev-bg: 16 20 24; --ev-surface: 28 32 36; --ev-surfaceHover: 38 42 47; --ev-surfaceHighest: 49 53 58;
+      --ev-border: 66 71 78; --ev-text: 224 226 232; --ev-muted: 194 199 207;
+      --ev-cyan: 150 204 255; --ev-onPrimary: 0 51 83; --ev-primaryContainer: 0 74 117; --ev-onPrimaryContainer: 206 229 255;
+      --ev-purple: 185 200 218; --ev-secondaryContainer: 57 72 88; --ev-onSecondaryContainer: 213 228 247;
+      --ev-emerald: 83 219 201; --ev-amber: 255 185 92; --ev-coral: 255 180 171;
     }
 
     html, body {
-      background-color: #0B0D10;
-      color: #F4F6F8;
-      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: rgb(var(--ev-bg));
+      color: rgb(var(--ev-text));
+      font-family: 'Roboto Flex', Roboto, system-ui, -apple-system, sans-serif;
       overscroll-behavior: none;
       -webkit-tap-highlight-color: transparent;
     }
@@ -68,39 +81,62 @@
       height: 6px;
     }
     ::-webkit-scrollbar-track {
-      background: #0B0D10;
+      background: transparent;
     }
     ::-webkit-scrollbar-thumb {
-      background: #232936;
+      background: rgb(var(--ev-border));
       border-radius: 9999px;
     }
-    ::-webkit-scrollbar-thumb:hover {
-      background: #333C4F;
-    }
 
-    /* Ambient orb styling */
+    /* The record button: a Material 3 Expressive shape. A rounded square in the primary
+       container colour at rest, morphing into a red circle while recording. */
+    #captureOrbBtn {
+      width: 9rem; height: 9rem;
+      border-radius: 34% !important;
+      transition: border-radius 450ms cubic-bezier(0.34, 1.56, 0.64, 1), background-color 250ms, transform 200ms cubic-bezier(0.2, 0, 0, 1), box-shadow 250ms;
+    }
+    #captureOrbBtn:active { transform: scale(0.92); }
     .orb-idle {
-      background: radial-gradient(circle at 35% 30%, #262E3D 0%, #151921 62%, #0F1218 100%);
-      box-shadow:
-        0 0 0 1px rgba(255, 255, 255, 0.06),
-        0 20px 50px rgba(0, 0, 0, 0.75),
-        inset 0 1px 1px rgba(255, 255, 255, 0.08);
+      background: rgb(var(--ev-primaryContainer));
+      color: rgb(var(--ev-onPrimaryContainer));
+      box-shadow: 0 6px 18px rgb(0 0 0 / 0.18), 0 2px 4px rgb(0 0 0 / 0.12);
     }
-
+    .orb-idle #orbMicIcon, .orb-idle #orbHintText { color: rgb(var(--ev-onPrimaryContainer)); }
     .orb-recording {
-      background: radial-gradient(circle at 35% 30%, #FF785A 0%, #FF5A36 52%, #B83216 100%);
-      box-shadow:
-        0 0 0 1px rgba(255, 90, 54, 0.6),
-        0 0 48px rgba(255, 90, 54, 0.45),
-        inset 0 2px 6px rgba(255, 255, 255, 0.25);
+      border-radius: 50% !important;
+      background: rgb(var(--ev-coral));
+      box-shadow: 0 0 0 10px rgb(var(--ev-coral) / 0.18), 0 8px 24px rgb(0 0 0 / 0.25);
     }
-
+    .orb-recording #orbHintText { color: rgb(var(--ev-bg)); }
+    html.dark .orb-recording #orbStopIcon { color: rgb(var(--ev-bg)); }
     .orb-recalling {
-      background: radial-gradient(circle at 35% 30%, #67D1FC 0%, #38BDF8 55%, #0284C7 100%);
-      box-shadow:
-        0 0 0 1px rgba(56, 189, 248, 0.55),
-        0 0 40px rgba(56, 189, 248, 0.35);
+      border-radius: 50% !important;
+      background: rgb(var(--ev-cyan));
+      box-shadow: 0 0 0 10px rgb(var(--ev-cyan) / 0.18);
     }
+    .orb-recalling #orbMicIcon, .orb-recalling #orbHintText { color: rgb(var(--ev-onPrimary)); }
+    #orbPulseOuter, #orbPulseInner { border-color: rgb(var(--ev-cyan) / 0.18) !important; border-radius: 38%; }
+    #orbPulseOuter { width: 12.5rem; height: 12.5rem; }
+    #orbPulseInner { width: 11rem; height: 11rem; }
+
+    /* Material 3 buttons are pill-shaped; text fields and cards keep their rounded corners. */
+    button.rounded-lg, button.rounded-xl { border-radius: 9999px; }
+    button { transition-timing-function: cubic-bezier(0.2, 0, 0, 1); }
+    input[type="text"], input[type="search"], input[type="password"], select, textarea { border-radius: 12px !important; }
+
+    /* Top app bar and navigation bar (Material 3). */
+    #appBarTitle { font-size: 22px; line-height: 28px; font-weight: 500; letter-spacing: 0; }
+    .tab-btn { color: rgb(var(--ev-muted)); padding: 12px 0 14px; gap: 4px; font-size: 12px; font-weight: 500; letter-spacing: 0.5px; }
+    .tab-btn .tab-ind {
+      width: 64px; height: 32px; border-radius: 16px; display: flex; align-items: center; justify-content: center;
+      transition: background-color 250ms cubic-bezier(0.2, 0, 0, 1), width 350ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .tab-btn[aria-selected="true"] { color: rgb(var(--ev-text)); font-weight: 700; }
+    .tab-btn[aria-selected="true"] .tab-ind { background: rgb(var(--ev-secondaryContainer)); color: rgb(var(--ev-onSecondaryContainer)); }
+    .tab-btn[aria-selected="false"] .tab-ind { width: 32px; }
+
+    /* Cards: filled Material 3 cards with no hard border. */
+    .ev-card { background: rgb(var(--ev-surface)); border-color: transparent !important; border-radius: 16px; }
 
     @keyframes breathe {
       0%, 100% { transform: scale(1); opacity: 0.45; }
@@ -112,18 +148,22 @@
     }
 
     .glass-surface {
-      background: rgba(21, 25, 33, 0.88);
+      background: rgb(var(--ev-surfaceHover) / 0.96);
       backdrop-filter: blur(16px);
       -webkit-backdrop-filter: blur(16px);
     }
 
+    /* Material 3 emphasized motion for sheets and dialogs. */
     .drawer-enter {
-      animation: slideUp 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      animation: slideUp 400ms cubic-bezier(0.05, 0.7, 0.1, 1) forwards;
     }
 
     @keyframes slideUp {
-      from { transform: translateY(20px); opacity: 0; }
+      from { transform: translateY(48px); opacity: 0; }
       to { transform: translateY(0); opacity: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .drawer-enter, #captureOrbBtn, .tab-btn .tab-ind { animation: none !important; transition: none !important; }
     }
       /* Capture stage: centre when it fits, scroll (never clip the orb) when it doesn't.
        Short screens (phones in landscape) also get a smaller orb and tighter spacing. */
@@ -149,32 +189,88 @@
       #liveTranscriptText { max-height: 3.2rem; overflow-y: auto; }
       #quickTextForm { grid-area: form; margin: 0; max-width: none; }
       #systemNotice { grid-area: notice; justify-self: start; }
-      #captureOrbBtn { width: 6.5rem; height: 6.5rem; gap: 0.25rem; }
-      #orbPulseOuter { width: 9rem; height: 9rem; }
-      #orbPulseInner { width: 7.75rem; height: 7.75rem; }
+      #captureOrbBtn { width: 6.5rem !important; height: 6.5rem !important; gap: 0.25rem; }
+      #orbPulseOuter { width: 9rem !important; height: 9rem !important; }
+      #orbPulseInner { width: 7.75rem !important; height: 7.75rem !important; }
     }
     /* Short and narrow (rare): one column, smaller orb. */
     @media (max-height: 520px) and (max-width: 559px) {
       #captureStage { padding-bottom: 1rem; }
       #captureStatusWrap { margin-bottom: 0.75rem; }
-      #captureOrbBtn { width: 5.5rem; height: 5.5rem; gap: 0.25rem; }
-      #orbPulseOuter { width: 7.5rem; height: 7.5rem; }
-      #orbPulseInner { width: 6.5rem; height: 6.5rem; }
+      #captureOrbBtn { width: 5.5rem !important; height: 5.5rem !important; gap: 0.25rem; }
+      #orbPulseOuter { width: 7.5rem !important; height: 7.5rem !important; }
+      #orbPulseInner { width: 6.5rem !important; height: 6.5rem !important; }
       #liveTranscriptBox, #quickTextForm { margin-top: 0.75rem; }
     }
 </style>
+  <script>
+    // Material 3 colours: light or dark, and in the Android app (Android 12+) the colours the
+    // phone takes from the wallpaper. Runs before the page draws, and again when dark theme changes.
+    (function () {
+      const ROLE_TO_VAR = {
+        surface: 'bg', surfaceContainer: 'surface', surfaceContainerHigh: 'surfaceHover', surfaceContainerHighest: 'surfaceHighest',
+        outlineVariant: 'border', onSurface: 'text', onSurfaceVariant: 'muted', primary: 'cyan', onPrimary: 'onPrimary',
+        primaryContainer: 'primaryContainer', onPrimaryContainer: 'onPrimaryContainer', secondary: 'purple',
+        secondaryContainer: 'secondaryContainer', onSecondaryContainer: 'onSecondaryContainer', tertiary: 'emerald', error: 'coral'
+      };
+      const toRgb = (hex) => {
+        const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+        if (!m) return null;
+        const n = parseInt(m[1], 16);
+        return `${(n >> 16) & 255} ${(n >> 8) & 255} ${n & 255}`;
+      };
+      window.evHex = (name) => {
+        const v = getComputedStyle(document.documentElement).getPropertyValue(`--ev-${name}`).trim().split(/\s+/).map(Number);
+        if (v.length !== 3 || v.some(isNaN)) return '#888888';
+        return '#' + v.map((x) => x.toString(16).padStart(2, '0')).join('');
+      };
+      function applyTheme() {
+        const root = document.documentElement;
+        let native = null;
+        try {
+          const N = window.EchoVaultNative;
+          native = N && N.themeColors ? JSON.parse(N.themeColors()) : null;
+        } catch (_) { native = null; }
+        const dark = native && typeof native.dark === 'boolean'
+          ? native.dark
+          : !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        root.classList.toggle('dark', dark);
+        root.classList.toggle('light', !dark);
+        const scheme = native ? (dark ? native.darkScheme : native.light) : null;
+        Object.entries(ROLE_TO_VAR).forEach(([role, v]) => {
+          const rgb = scheme && toRgb(scheme[role]);
+          if (rgb) root.style.setProperty(`--ev-${v}`, rgb);
+          else root.style.removeProperty(`--ev-${v}`);
+        });
+        const bg = window.evHex('bg');
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', bg);
+        try {
+          const N = window.EchoVaultNative;
+          if (N && N.setSystemBars) N.setSystemBars(bg, !dark);
+        } catch (_) {}
+        root.dataset.dynamicColor = scheme ? 'yes' : 'no';
+      }
+      window.__evApplyTheme = applyTheme;
+      applyTheme();
+      if (window.matchMedia) {
+        const mq = window.matchMedia('(prefers-color-scheme: dark)');
+        if (mq.addEventListener) mq.addEventListener('change', applyTheme);
+      }
+    })();
+  </script>
 </head>
 
 <body style="height: 100vh; height: 100dvh;" class="flex flex-col overflow-hidden select-none bg-ev-bg text-ev-text">
 
   <!-- ==================== 1. TOP STATUS BAR ==================== -->
-  <header class="shrink-0 z-20 px-4 py-3 border-b border-ev-border bg-ev-bg/90 backdrop-blur-md">
+  <header class="shrink-0 z-20 px-4 py-3 bg-ev-bg">
     <div class="max-w-3xl mx-auto flex items-center justify-between gap-2">
       <!-- Brand + Live Vault Stats -->
       <div class="flex items-center gap-2.5">
-        <div class="w-2.5 h-2.5 rounded-full bg-ev-emerald shadow-[0_0_10px_#34D399]" id="statusDot" title="Local IndexedDB Ready"></div>
+        <div class="w-2.5 h-2.5 rounded-full bg-ev-emerald" id="statusDot" title="Notes are saved on this phone"></div>
         <div class="flex items-baseline gap-2">
-          <span class="font-semibold tracking-tight text-base text-ev-text">EchoVault</span>
+          <span id="appBarTitle" class="text-ev-text">EchoVault</span>
           <span id="appVersionTag" class="text-[11px] text-ev-muted">v2.1</span>
         </div>
         <span id="memoryCountBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-ev-surface border border-ev-border text-ev-muted">
@@ -183,8 +279,8 @@
       </div>
 
       <button id="openSettingsBtn" type="button" aria-label="Settings" title="Settings"
-        class="p-2 rounded-xl text-ev-muted hover:text-ev-text hover:bg-ev-surface border border-transparent hover:border-ev-border transition">
-        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        class="w-12 h-12 flex items-center justify-center rounded-xl text-ev-muted hover:text-ev-text hover:bg-ev-surfaceHover transition">
+        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="3" />
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
         </svg>
@@ -196,7 +292,7 @@
   <main id="captureStage" class="relative flex-1 flex flex-col items-center justify-center px-4 pb-28 overflow-x-hidden">
     <!-- Subtle radial ambient backdrop -->
     <div id="ambientBackdrop" class="pointer-events-none absolute inset-0 opacity-30 transition-opacity duration-500"
-      style="background: radial-gradient(circle at 50% 45%, rgba(56, 189, 248, 0.08) 0%, transparent 60%);">
+      style="background: radial-gradient(circle at 50% 45%, rgb(var(--ev-cyan) / 0.10) 0%, transparent 60%);">
     </div>
 
     <!-- Capture Status Label -->
@@ -234,9 +330,9 @@
         id="captureOrbBtn"
         type="button"
         aria-label="Start or stop voice capture"
-        class="relative w-32 h-32 rounded-full orb-idle flex flex-col items-center justify-center gap-1.5 transition-all duration-200 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-ev-cyan"
+        class="relative rounded-full orb-idle flex flex-col items-center justify-center gap-1.5 transition-all duration-200 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-ev-cyan"
       >
-        <svg id="orbMicIcon" class="w-9 h-9 text-ev-text transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <svg id="orbMicIcon" class="w-11 h-11 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
           <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
           <line x1="12" y1="19" x2="12" y2="22" />
@@ -370,20 +466,20 @@
 
   <!-- ==================== 4. BOTTOM TABS: CAPTURE | MEMORIES ==================== -->
   <!-- z-[42] keeps the tabs above the Memories and Search sheets (z-40/44), so Capture is one tap. -->
-  <footer id="tabBar" style="padding-bottom: max(0.4rem, env(safe-area-inset-bottom));" class="shrink-0 relative z-[42] border-t border-ev-border bg-ev-bg/95 backdrop-blur-md">
+  <footer id="tabBar" style="padding-bottom: env(safe-area-inset-bottom);" class="shrink-0 relative z-[42] bg-ev-surface">
     <div class="max-w-xl mx-auto grid grid-cols-2">
-      <button id="tabCaptureBtn" type="button" class="tab-btn flex flex-col items-center gap-0.5 py-2 text-xs font-medium transition">
-        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <button id="tabCaptureBtn" type="button" role="tab" aria-selected="true" class="tab-btn flex flex-col items-center">
+        <span class="tab-ind"><svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" />
-        </svg>
+        </svg></span>
         <span>Capture</span>
       </button>
-      <button id="openNotesBtn" type="button" class="tab-btn relative flex flex-col items-center gap-0.5 py-2 text-xs font-medium transition">
-        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <button id="openNotesBtn" type="button" role="tab" aria-selected="false" class="tab-btn relative flex flex-col items-center">
+        <span class="tab-ind"><svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" />
-        </svg>
+        </svg></span>
         <span>Memories</span>
-        <span id="notesTodayBadge" title="Open items for today" class="hidden absolute top-1 left-1/2 ml-3 text-[10px] px-1.5 rounded-full bg-ev-cyan/20 text-ev-cyan"></span>
+        <span id="notesTodayBadge" title="Open items for today" class="hidden absolute top-2 left-1/2 ml-2 min-w-[16px] h-4 leading-4 text-center text-[11px] font-medium px-1 rounded-full bg-ev-coral text-ev-bg"></span>
       </button>
     </div>
   </footer>
@@ -1967,7 +2063,7 @@
             ? 'Recording audio (queued for offline STT)...'
             : 'Listening & drafting...';
           el.recordingTimer.classList.remove('hidden');
-          el.ambientBackdrop.style.background = 'radial-gradient(circle at 50% 45%, rgba(255, 90, 54, 0.16) 0%, transparent 62%)';
+          el.ambientBackdrop.style.background = 'radial-gradient(circle at 50% 45%, rgb(var(--ev-coral) / 0.16) 0%, transparent 62%)';
         } else {
           el.captureOrbBtn.classList.add('orb-idle');
           el.captureOrbBtn.classList.remove('orb-recording');
@@ -1986,7 +2082,7 @@
           el.captureStatusText.textContent = 'Tap orb to capture a thought';
           el.recordingTimer.classList.add('hidden');
           el.recordingTimer.textContent = '00:00';
-          el.ambientBackdrop.style.background = 'radial-gradient(circle at 50% 45%, rgba(56, 189, 248, 0.08) 0%, transparent 60%)';
+          el.ambientBackdrop.style.background = 'radial-gradient(circle at 50% 45%, rgb(var(--ev-cyan) / 0.10) 0%, transparent 60%)';
         }
       }
 
@@ -2539,7 +2635,7 @@
         const ents = memory.entities || { places: [], times: [], contacts: [], keywords: [] };
 
         const card = document.createElement('article');
-        card.className = 'relative rounded-xl bg-ev-surface border border-ev-border p-3.5 space-y-2.5 hover:border-ev-border/80 transition';
+        card.className = 'ev-card relative border p-4 space-y-2.5 transition';
 
         // Header meta row
         const header = document.createElement('div');
@@ -3099,7 +3195,7 @@
       function makeTagPill(label, cls, onClick) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `font-mono text-[10px] px-2 py-0.5 rounded-md ${cls} hover:opacity-85 transition`;
+        btn.className = `text-xs font-medium px-2.5 py-1 rounded-lg ${cls} hover:opacity-85 transition`;
         btn.textContent = label;
         btn.addEventListener('click', onClick);
         return btn;
@@ -3214,7 +3310,7 @@
               kind: 'memory',
               memory: m,
               label: shortLabel,
-              color: '#34D399',
+              color: evHex('emerald'),
               radius: 9,
               x: Math.cos(angle) * dist,
               y: Math.sin(angle) * dist,
@@ -3232,9 +3328,9 @@
               edges.push({ source: memNode, target: hub, strength: 0.9 });
             };
 
-            (ents.places || []).forEach((p) => connectHub('place', p, '#38BDF8'));
-            (ents.contacts || []).forEach((c) => connectHub('contact', c, '#FBBF24'));
-            (ents.keywords || []).slice(0, 3).forEach((k) => connectHub('topic', `#${k}`, '#A78BFA'));
+            (ents.places || []).forEach((p) => connectHub('place', p, evHex('cyan')));
+            (ents.contacts || []).forEach((c) => connectHub('contact', c, evHex('amber')));
+            (ents.keywords || []).slice(0, 3).forEach((k) => connectHub('topic', `#${k}`, evHex('purple')));
           });
 
           // Also add 1-hop memory-to-memory semantic edges
@@ -3349,11 +3445,11 @@
 
           ctx.save();
           ctx.scale(dpr, dpr);
-          ctx.fillStyle = '#0B0D10';
+          ctx.fillStyle = evHex('bg');
           ctx.fillRect(0, 0, w, h);
 
           // Subtle background grid
-          ctx.strokeStyle = 'rgba(35, 41, 54, 0.35)';
+          ctx.strokeStyle = evHex('border') + '59';
           ctx.lineWidth = 1;
           const gridStep = 48 * this.zoom;
           if (gridStep > 14) {
@@ -3372,7 +3468,7 @@
           }
 
           if (!this.nodes.length) {
-            ctx.fillStyle = '#8B95A5';
+            ctx.fillStyle = evHex('muted');
             ctx.font = '13px Inter, sans-serif';
             ctx.textAlign = 'center';
             ctx.fillText('No memories yet — record a thought to see your memory map.', w / 2, h / 2);
@@ -3388,10 +3484,10 @@
             ctx.beginPath();
             if (edge.dashed) {
               ctx.setLineDash([4, 4]);
-              ctx.strokeStyle = 'rgba(167, 139, 250, 0.25)';
+              ctx.strokeStyle = evHex('purple') + '40';
             } else {
               ctx.setLineDash([]);
-              ctx.strokeStyle = 'rgba(139, 149, 165, 0.24)';
+              ctx.strokeStyle = evHex('muted') + '3D';
             }
             ctx.lineWidth = 1.2 / Math.sqrt(this.zoom);
             ctx.moveTo(edge.source.x, edge.source.y);
@@ -3413,7 +3509,7 @@
             // Node body
             ctx.beginPath();
             ctx.arc(n.x, n.y, n.radius, 0, Math.PI * 2);
-            ctx.fillStyle = n.kind === 'hub' ? '#151921' : n.color;
+            ctx.fillStyle = n.kind === 'hub' ? evHex('surface') : n.color;
             ctx.fill();
             ctx.lineWidth = n.kind === 'hub' ? 2.2 : 1.5;
             ctx.strokeStyle = n.color;
@@ -3423,7 +3519,7 @@
             if (n.kind === 'hub' || isHovered || this.zoom >= 1.15) {
               ctx.font = n.kind === 'hub' ? '600 11px Inter, sans-serif' : '10px JetBrains Mono, monospace';
               ctx.textAlign = 'center';
-              ctx.fillStyle = n.kind === 'hub' ? '#F4F6F8' : '#CBD5E1';
+              ctx.fillStyle = evHex('text');
               ctx.fillText(n.label, n.x, n.y + n.radius + 13);
             }
           }
@@ -5077,8 +5173,8 @@
       });
       function syncTabBar() {
         const onMemories = !el.notesDrawer.classList.contains('hidden') || !el.recallDrawer.classList.contains('hidden');
-        document.getElementById('tabCaptureBtn').className = `tab-btn flex flex-col items-center gap-0.5 py-2 text-xs font-medium transition ${onMemories ? 'text-ev-muted' : 'text-ev-cyan'}`;
-        el.openNotesBtn.className = `tab-btn relative flex flex-col items-center gap-0.5 py-2 text-xs font-medium transition ${onMemories ? 'text-ev-cyan' : 'text-ev-muted'}`;
+        document.getElementById('tabCaptureBtn').setAttribute('aria-selected', String(!onMemories));
+        el.openNotesBtn.setAttribute('aria-selected', String(onMemories));
       }
       new MutationObserver(syncTabBar).observe(el.notesDrawer, { attributes: true, attributeFilter: ['class'] });
       new MutationObserver(syncTabBar).observe(el.recallDrawer, { attributes: true, attributeFilter: ['class'] });
