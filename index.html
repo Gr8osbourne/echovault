@@ -1475,6 +1475,12 @@
       // How long before the event the reminder fires: 5, 10, 15, 30, 60 minutes, 1 or 2 days.
       const REMINDER_LEAD_KEY = 'echovault_reminder_lead_min';
       const REMINDER_LEAD_CHOICES = [5, 10, 15, 30, 60, 1440, 2880];
+      function leadLabel(min) {
+        if (!min) return 'at the time';
+        if (min % 1440 === 0) return `${min / 1440} day${min === 1440 ? '' : 's'} before`;
+        if (min % 60 === 0) return `${min / 60} hour${min === 60 ? '' : 's'} before`;
+        return `${min} min before`;
+      }
       function reminderLeadMinutes() {
         let v = 15;
         try { v = parseInt(localStorage.getItem(REMINDER_LEAD_KEY) || '15', 10); } catch (_) {}
@@ -1489,11 +1495,15 @@
         const now = Date.now();
         if (at.getTime() <= now + 30000) return null;
         const relative = /\b(?:in|dalam)\s+\d/i.test(t);
-        let fire = relative ? at.getTime() : at.getTime() - reminderLeadMinutes() * 60000;
-        // The early alert is already past (say, "1 day before" for something tomorrow morning):
+        // This note's own choice, else the main setting.
+        const own = REMINDER_LEAD_CHOICES.includes(mem.reminderLeadMin) || mem.reminderLeadMin === 0 ? mem.reminderLeadMin : null;
+        const lead = relative ? 0 : (own !== null ? own : reminderLeadMinutes());
+        let fire = at.getTime() - lead * 60000;
+        // The early alert is already past (say, "2 days before" for something tonight):
         // skip it and remind at the event time instead.
-        if (fire < now + 30000) fire = at.getTime();
-        return { at: at.getTime(), fire, timeText: t };
+        const passed = lead > 0 && fire < now + 30000;
+        if (passed) fire = at.getTime();
+        return { at: at.getTime(), fire, timeText: t, lead, passed, own: own !== null };
       }
 
       function canSetPhoneReminders() {
@@ -1515,6 +1525,8 @@
           }
           return false;
         }
+        mem.reminderLead = want.lead;
+        mem.reminderLeadPassed = want.passed;
         if (mem.reminderFireAt === want.fire && mem.reminderAt === want.at) return false;
         const when = new Date(want.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
         const text = (mem.transcript || '').replace(/\s+/g, ' ').trim();
@@ -1530,7 +1542,7 @@
         mem.reminderFireAt = want.fire;
         if (announce) {
           const fireText = new Date(want.fire).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-          showNotice(`Reminder set for ${fireText}${want.fire < want.at ? ' (15 min before)' : ''}`, 4000);
+          showNotice(`Reminder set for ${fireText} (${want.passed ? `${leadLabel(want.lead)} had already passed, so at the time` : leadLabel(want.lead)})`, 5000);
         }
         return true;
       }
@@ -2156,6 +2168,52 @@
         }, 2500);
       }
 
+      // A note's bell: when its reminder fires (main setting or its own), or turn it off/on.
+      async function openReminderMenu(id) {
+        const mem = await dbApi.get(id);
+        if (!mem) return;
+        const old = document.getElementById('reminderMenu');
+        if (old) old.remove();
+        const mainLead = reminderLeadMinutes();
+        const own = REMINDER_LEAD_CHOICES.includes(mem.reminderLeadMin) || mem.reminderLeadMin === 0 ? mem.reminderLeadMin : null;
+        const evAt = mem.reminderAt || (reminderTimesFor({ ...mem, reminderOff: false }) || {}).at;
+        const evText = evAt ? new Date(evAt).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+        const opt = (val, label, on) => `<button type="button" data-lead="${val}" class="w-full text-left px-3 py-2 rounded-lg text-sm ${on ? 'bg-ev-emerald/15 text-ev-emerald' : 'text-ev-text hover:bg-ev-surfaceHover'}">${label}</button>`;
+        const wrap = document.createElement('div');
+        wrap.id = 'reminderMenu';
+        wrap.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
+        wrap.innerHTML = `
+          <div class="w-full max-w-sm rounded-2xl bg-ev-surface border border-ev-border p-3 space-y-1">
+            <p class="px-3 pt-1 pb-2 text-xs text-ev-muted">Reminder for ${escapeHtml(evText || 'this note')}${mem.reminderOff ? ' (off now)' : ''}</p>
+            ${opt('main', `Main setting (${leadLabel(mainLead)})`, !mem.reminderOff && own === null)}
+            ${[0, ...REMINDER_LEAD_CHOICES].map((m) => opt(m, m ? leadLabel(m) : 'At the time', !mem.reminderOff && own === m)).join('')}
+            ${opt('off', 'Turn off this reminder', !!mem.reminderOff)}
+            <p class="px-3 pt-2 text-[11px] text-ev-muted">If the time you pick has already passed, the reminder comes at the event time.</p>
+          </div>`;
+        document.body.appendChild(wrap);
+        wrap.addEventListener('click', async (e) => {
+          if (e.target === wrap) return wrap.remove();
+          const b = e.target.closest('[data-lead]');
+          if (!b) return;
+          wrap.remove();
+          const fresh = await dbApi.get(id);
+          if (!fresh) return;
+          const v = b.dataset.lead;
+          if (v === 'off') {
+            fresh.reminderOff = true;
+          } else {
+            delete fresh.reminderOff;
+            if (v === 'main') delete fresh.reminderLeadMin;
+            else fresh.reminderLeadMin = Number(v);
+          }
+          syncPhoneReminder(fresh, { announce: v !== 'off' });
+          await dbApi.put(fresh);
+          await refreshMemoriesFromDb();
+          if (v === 'off') showNotice('Reminder off for this note', 2500);
+          else if (!fresh.reminderFireAt) showNotice('This note\'s event has passed, so there is nothing to remind.', 4000);
+        });
+      }
+
       // Opens the phone's date and time picker to correct when a note's event is.
       function pickEventTime(id, current) {
         const pad = (n) => String(n).padStart(2, '0');
@@ -2402,16 +2460,12 @@
         });
         if (memory.reminderFireAt && memory.reminderFireAt > Date.now()) {
           const fireText = new Date(memory.reminderFireAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-          tagsRow.appendChild(makeTagPill(`🔔 ${fireText}`, 'bg-ev-emerald/15 text-ev-emerald', async () => {
-            if (!window.confirm(`Turn off the reminder for ${fireText}?`)) return;
-            const mem = await dbApi.get(memory.id);
-            if (!mem) return;
-            mem.reminderOff = true;
-            syncPhoneReminder(mem);
-            await dbApi.put(mem);
-            await refreshMemoriesFromDb();
-            showNotice('Reminder off', 2000);
-          }));
+          const how = memory.reminderLeadPassed
+            ? `at the time (${leadLabel(memory.reminderLead)} had passed)`
+            : leadLabel(memory.reminderLead);
+          tagsRow.appendChild(makeTagPill(`🔔 ${fireText} · ${how}`, 'bg-ev-emerald/15 text-ev-emerald', () => openReminderMenu(memory.id)));
+        } else if (memory.reminderOff && canSetPhoneReminders() && !memory.doneAt) {
+          tagsRow.appendChild(makeTagPill('🔕 Reminder off', 'bg-ev-bg text-ev-muted', () => openReminderMenu(memory.id)));
         }
         (ents.contacts || []).forEach((c) => tagsRow.appendChild(makeTagPill(`👤 ${c}`, 'bg-ev-amber/10 text-ev-amber', () => openRecallDrawer(c, `Contact: ${c}`))));
         (ents.keywords || []).forEach((k) => tagsRow.appendChild(makeTagPill(`#${k}`, 'bg-ev-purple/15 text-ev-purple', () => openRecallDrawer(k, `Topic: #${k}`))));
@@ -4371,10 +4425,12 @@
       async function resyncAllReminders() {
         if (!canSetPhoneReminders()) return 0;
         const all = await dbApi.getAll();
-        const changed = all.filter((m) => syncPhoneReminder(m));
-        if (changed.length) await dbApi.putMany(changed);
+        all.forEach((m) => syncPhoneReminder(m));
+        await dbApi.putMany(all); // also saves each note's "how early" label
         await refreshMemoriesFromDb();
-        return all.filter((m) => m.reminderFireAt && m.reminderFireAt > Date.now()).length;
+        if (el.notesDrawer && !el.notesDrawer.classList.contains('hidden')) renderNotes();
+        const upcoming = all.filter((m) => m.reminderFireAt && m.reminderFireAt > Date.now());
+        return { upcoming: upcoming.length, passed: upcoming.filter((m) => m.reminderLeadPassed).length };
       }
 
       // Loads notes from a brain_index.json made with Sync JSON (by this or an older install).
@@ -4723,9 +4779,11 @@
           leadSel.value = String(reminderLeadMinutes());
           leadSel.addEventListener('change', async () => {
             try { localStorage.setItem(REMINDER_LEAD_KEY, leadSel.value); } catch (_) {}
-            const n = await resyncAllReminders();
-            const label = leadSel.options[leadSel.selectedIndex].text.replace(/^🔔\s*/, '');
-            showNotice(`Reminders now fire ${label} the event${n ? ` (${n} upcoming moved)` : ''}.`, 5000);
+            const r = await resyncAllReminders();
+            const label = leadLabel(Number(leadSel.value));
+            showNotice(`Reminders now come ${label}.` +
+              (r.upcoming ? ` ${r.upcoming} upcoming reminder${r.upcoming === 1 ? '' : 's'} updated.` : '') +
+              (r.passed ? ` For ${r.passed}, ${label} has already passed, so ${r.passed === 1 ? 'it comes' : 'they come'} at the event time.` : ''), 8000);
           });
         }
       }
