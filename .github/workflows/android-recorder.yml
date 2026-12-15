@@ -33,11 +33,53 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      # Keep the same debug signing key between builds, so a new build installs over the old one.
-      - uses: actions/cache@v4
+      # One fixed signing key for every build, so a new version installs over the old one.
+      # Android refuses an update signed with another key, and the only way round that is
+      # uninstalling, which deletes the notes. The key is never committed to this public repo:
+      # it comes from the EV_KEYSTORE_B64 secret if one is set, otherwise from this cache
+      # (each run saves a fresh entry, so it doesn't expire while builds keep coming).
+      - name: Restore signing key
+        uses: actions/cache/restore@v4
         with:
-          path: ~/.android/debug.keystore
-          key: echovault-recorder-debug-keystore-v1
+          path: ~/echovault-signing
+          key: echovault-signing-v2-${{ github.run_id }}
+          restore-keys: echovault-signing-v2-
+
+      - name: Signing key
+        env:
+          EV_KEYSTORE_B64: ${{ secrets.EV_KEYSTORE_B64 }}
+          EV_KEYSTORE_PASS_SECRET: ${{ secrets.EV_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          DIR="$HOME/echovault-signing"; KS="$DIR/echovault.jks"; mkdir -p "$DIR"
+          PASS="${EV_KEYSTORE_PASS_SECRET:-echovault-test-key}"
+          if [ -n "${EV_KEYSTORE_B64:-}" ]; then
+            echo "$EV_KEYSTORE_B64" | base64 -d > "$KS"; echo "Using the key from the repo secret."
+          elif [ -f "$KS" ]; then
+            echo "Using the saved signing key."
+          else
+            echo "No saved signing key: making one."
+            keytool -genkeypair -keystore "$KS" -storepass "$PASS" -keypass "$PASS" -alias echovault \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=EchoVault test build" -noprompt
+          fi
+          FP=$(keytool -exportcert -keystore "$KS" -storepass "$PASS" -alias echovault | sha256sum | cut -d' ' -f1)
+          echo "Signing certificate SHA-256: $FP"
+          # Refuse to publish an APK that wouldn't install over the last one.
+          if [ -f android/signing-cert.sha256 ]; then
+            WANT=$(tr -d '[:space:]' < android/signing-cert.sha256)
+            if [ "$FP" != "$WANT" ]; then
+              echo "::error::The signing key changed ($FP, expected $WANT). This APK would not install over the last build, so it isn't published. Restore the key (EV_KEYSTORE_B64 secret) first."
+              exit 1
+            fi
+          fi
+          echo "EV_KEYSTORE_FILE=$KS" >> "$GITHUB_ENV"
+          echo "EV_KEYSTORE_PASS=$PASS" >> "$GITHUB_ENV"
+
+      - name: Save signing key
+        uses: actions/cache/save@v4
+        with:
+          path: ~/echovault-signing
+          key: echovault-signing-v2-${{ github.run_id }}
 
       - name: Build debug APK
         run: gradle -p android assembleDebug --no-daemon --stacktrace

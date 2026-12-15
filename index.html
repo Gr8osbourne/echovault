@@ -224,6 +224,21 @@
           <span id="geminiBtnLabel">Gemini: off</span>
         </button>
 
+        <!-- How early the phone reminder fires (Android app only) -->
+        <select
+          id="reminderLeadSelect"
+          title="How long before the event the phone reminder fires. Notes like 'in 10 minutes' still remind at that time."
+          class="hidden px-2 py-1.5 rounded-lg text-xs font-medium bg-ev-surface border border-ev-border text-ev-text focus:outline-none focus:border-ev-cyan/60"
+        >
+          <option value="5">🔔 5 min before</option>
+          <option value="10">🔔 10 min before</option>
+          <option value="15">🔔 15 min before</option>
+          <option value="30">🔔 30 min before</option>
+          <option value="60">🔔 1 hour before</option>
+          <option value="1440">🔔 1 day before</option>
+          <option value="2880">🔔 2 days before</option>
+        </select>
+
         <!-- Malaysian model precision: shown only when that model is picked -->
         <select
           id="malayPrecisionSelect"
@@ -332,6 +347,22 @@
           </svg>
           <span>Sync JSON</span>
         </button>
+
+        <!-- Load notes saved with Sync JSON (e.g. from an older install of the app) -->
+        <button
+          id="importJsonBtn"
+          type="button"
+          title="Load notes from a brain_index.json saved with Sync JSON. Notes already here are kept."
+          class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-muted hover:text-ev-text transition"
+        >
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="17 8 12 3 7 8" />
+            <line x1="12" y1="3" x2="12" y2="15" />
+          </svg>
+          <span>Load notes</span>
+        </button>
+        <input id="importJsonFile" type="file" accept="application/json,.json,*/*" class="hidden" />
       </div>
     </div>
   </header>
@@ -1429,7 +1460,14 @@
       // 15 minutes before a clock time ("tomorrow 3 pm" -> 2:45 PM), or right at the time for "in
       // 10 minutes". It doesn't touch the calendar; the .ics button still adds a calendar event.
       // Saved on the note as reminderAt (the event) and reminderFireAt (the notification).
-      const REMINDER_LEAD_MS = 15 * 60000;
+      // How long before the event the reminder fires: 5, 10, 15, 30, 60 minutes, 1 or 2 days.
+      const REMINDER_LEAD_KEY = 'echovault_reminder_lead_min';
+      const REMINDER_LEAD_CHOICES = [5, 10, 15, 30, 60, 1440, 2880];
+      function reminderLeadMinutes() {
+        let v = 15;
+        try { v = parseInt(localStorage.getItem(REMINDER_LEAD_KEY) || '15', 10); } catch (_) {}
+        return REMINDER_LEAD_CHOICES.includes(v) ? v : 15;
+      }
       function reminderTimesFor(mem) {
         const t = ((mem.entities && mem.entities.times) || [])[0] || '';
         if (!t && !mem.eventAt) return null;
@@ -1439,7 +1477,9 @@
         const now = Date.now();
         if (at.getTime() <= now + 30000) return null;
         const relative = /\b(?:in|dalam)\s+\d/i.test(t);
-        let fire = relative ? at.getTime() : at.getTime() - REMINDER_LEAD_MS;
+        let fire = relative ? at.getTime() : at.getTime() - reminderLeadMinutes() * 60000;
+        // The early alert is already past (say, "1 day before" for something tomorrow morning):
+        // skip it and remind at the event time instead.
         if (fire < now + 30000) fire = at.getTime();
         return { at: at.getTime(), fire, timeText: t };
       }
@@ -4165,6 +4205,59 @@
         showNotice(`Seeded ${toInsert.length} demo memories. Try "Ask" or "Memory Web".`);
       }
 
+      // Re-time every note's phone reminder after the "how early" setting changes.
+      async function resyncAllReminders() {
+        if (!canSetPhoneReminders()) return 0;
+        const all = await dbApi.getAll();
+        const changed = all.filter((m) => syncPhoneReminder(m));
+        if (changed.length) await dbApi.putMany(changed);
+        await refreshMemoriesFromDb();
+        return all.filter((m) => m.reminderFireAt && m.reminderFireAt > Date.now()).length;
+      }
+
+      // Loads notes from a brain_index.json made with Sync JSON (by this or an older install).
+      // Text, places, times, links and done marks come back; recordings aren't in that file.
+      async function importBrainIndexJson(file) {
+        let data;
+        try { data = JSON.parse(await file.text()); } catch (_) {
+          return showNotice('That file couldn\'t be read. Pick the brain_index.json saved with Sync JSON.', 6000);
+        }
+        const list = Array.isArray(data && data.memories) ? data.memories : Array.isArray(data) ? data : null;
+        if (!list) return showNotice('No notes found in that file.', 5000);
+        const have = new Set((await dbApi.getAll()).map((m) => m.id));
+        const now = Date.now();
+        const added = [];
+        for (const r of list) {
+          if (!r || !r.id || have.has(r.id) || typeof r.transcript !== 'string') continue;
+          const queued = r.transcriptionTier === 'queued' || r.transcript === QUEUED_PLACEHOLDER;
+          const mem = {
+            id: r.id,
+            createdAt: Number(r.createdAt) || now,
+            lastRecalledAt: Number(r.lastRecalledAt) || Number(r.createdAt) || now,
+            transcript: queued ? '[Recording not transferred: it was still waiting to be transcribed]' : r.transcript,
+            transcriptionTier: queued ? 'upgraded' : (r.transcriptionTier || 'upgraded'),
+            entities: r.entities && typeof r.entities === 'object'
+              ? { places: [], times: [], contacts: [], keywords: [], ...r.entities }
+              : extractEntities(r.transcript),
+            links: Array.isArray(r.links) ? r.links : [],
+            warmth: typeof r.warmth === 'number' ? r.warmth : 1,
+            syncState: 'synced',
+            importedAt: now
+          };
+          if (r.doneAt) mem.doneAt = r.doneAt;
+          if (r.eventAt) mem.eventAt = r.eventAt;
+          if (r.eventTitle) mem.eventTitle = r.eventTitle;
+          if (r.reminderOff) mem.reminderOff = true;
+          if (r.transcribedBy) mem.transcribedBy = r.transcribedBy;
+          syncPhoneReminder(mem);
+          added.push(mem);
+        }
+        if (added.length) await dbApi.putMany(added);
+        await refreshMemoriesFromDb();
+        const skipped = list.length - added.length;
+        showNotice(`Loaded ${added.length} note${added.length === 1 ? '' : 's'}${skipped ? ` (${skipped} already here or unreadable)` : ''}. Recordings aren't in the file, so those notes have text only.`, 8000);
+      }
+
       async function exportBrainIndexJson() {
         const all = await dbApi.getAll();
         const now = Date.now();
@@ -4183,6 +4276,10 @@
             warmth: m.warmth,
             effectiveWarmth: computeEffectiveWarmth(m, now),
             doneAt: m.doneAt || null,
+            eventAt: m.eventAt || null,
+            eventTitle: m.eventTitle || null,
+            reminderOff: m.reminderOff || false,
+            transcribedBy: m.transcribedBy || null,
             hasAudio: Boolean(m.audioBlob),
             audioMimeType: m.audioMimeType || null,
             audioBytes: m.audioBlob ? m.audioBlob.size : 0,
@@ -4451,6 +4548,24 @@
       el.upgradeQueuedBtn.addEventListener('click', handleUpgradeQueued);
       el.seedDemoBtn.addEventListener('click', seedDemoMemories);
       el.syncJsonBtn.addEventListener('click', exportBrainIndexJson);
+      {
+        const importBtn = document.getElementById('importJsonBtn');
+        const importFile = document.getElementById('importJsonFile');
+        importBtn.addEventListener('click', () => { importFile.value = ''; importFile.click(); });
+        importFile.addEventListener('change', () => { if (importFile.files[0]) importBrainIndexJson(importFile.files[0]); });
+
+        const leadSel = document.getElementById('reminderLeadSelect');
+        if (canSetPhoneReminders()) {
+          leadSel.classList.remove('hidden');
+          leadSel.value = String(reminderLeadMinutes());
+          leadSel.addEventListener('change', async () => {
+            try { localStorage.setItem(REMINDER_LEAD_KEY, leadSel.value); } catch (_) {}
+            const n = await resyncAllReminders();
+            const label = leadSel.options[leadSel.selectedIndex].text.replace(/^🔔\s*/, '');
+            showNotice(`Reminders now fire ${label} the event${n ? ` (${n} upcoming moved)` : ''}.`, 5000);
+          });
+        }
+      }
 
       el.quickTextForm.addEventListener('submit', async (e) => {
         e.preventDefault();

@@ -25,9 +25,26 @@ android {
         versionName = rootProject.file("VERSION").readText().trim()
     }
 
+    // One fixed signing key for every build, so each new version installs over the last one
+    // (Android refuses an update signed with a different key). CI passes the key's path and
+    // password; the key itself is never in this repo. Local builds without it use the usual
+    // debug key.
+    val evKeystore = System.getenv("EV_KEYSTORE_FILE")
+    signingConfigs {
+        if (!evKeystore.isNullOrBlank()) {
+            create("echovault") {
+                storeFile = file(evKeystore)
+                storePassword = System.getenv("EV_KEYSTORE_PASS")
+                keyAlias = System.getenv("EV_KEY_ALIAS") ?: "echovault"
+                keyPassword = System.getenv("EV_KEYSTORE_PASS")
+            }
+        }
+    }
+
     buildTypes {
         getByName("debug") {
             isMinifyEnabled = false
+            if (!evKeystore.isNullOrBlank()) signingConfig = signingConfigs.getByName("echovault")
         }
     }
 

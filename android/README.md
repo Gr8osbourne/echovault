@@ -27,3 +27,11 @@ Locally: `gradle -p android assembleDebug` with an Android SDK.
 ## Gemini transcription (v0.4)
 
 Tap **Gemini** in the header, paste a Gemini API key from https://aistudio.google.com/apikey and Save. The key is kept in the app's own storage on the phone only, never in the repo. When online, widget and queued notes are sent to Gemini (`gemini-3.5-flash` by default, `gemini-3.1-flash-lite` if that name isn't available), which returns the transcript, the places named and the main event's date and time (used for the phone reminder). With no signal, no key, the free daily limit used up, or a recording over about 14 MB, the on-device Whisper model (Mesolitica or regular) transcribes instead. On the free tier Google may use what is sent to improve its products.
+
+## Signing key (from v0.4)
+
+Android only installs an update signed with the same key as the installed app. Builds up to v0.3 each got a new random debug key, so none of them install over another. From v0.4 the workflow uses one fixed key: the `EV_KEYSTORE_B64` / `EV_KEYSTORE_PASS` repo secrets if set, otherwise a key kept in the Actions cache (refreshed by every build). `android/signing-cert.sha256` holds the certificate's SHA-256; a build whose key doesn't match fails instead of publishing an APK that won't install. The key is never committed. To move to a secret, export the cached key once and add it as `EV_KEYSTORE_B64`.
+
+Moving notes between installs that can't update in place: **Sync JSON** in the old app saves `Download/EchoVault/brain_index.json`; **Load notes** in the new app reads it back (text, places, times, done marks; not the recordings).
+
+Reminder timing: the header's 🔔 menu sets how early reminders fire (5, 10, 15, 30, 60 minutes, 1 or 2 days; 15 minutes by default). Changing it moves every upcoming reminder. "In 10 minutes" notes remind at that time; an early alert that's already past reminds at the event time.
