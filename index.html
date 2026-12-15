@@ -227,7 +227,7 @@
         <!-- How early the phone reminder fires (Android app only) -->
         <select
           id="reminderLeadSelect"
-          title="How long before the event the phone reminder fires. Notes like 'in 10 minutes' still remind at that time."
+          title="Default for new notes: how long before the event the phone reminder fires. Existing notes keep theirs (tap a note's bell to change one). Notes like 'in 10 minutes' remind at that time."
           class="hidden px-2 py-1.5 rounded-lg text-xs font-medium bg-ev-surface border border-ev-border text-ev-text focus:outline-none focus:border-ev-cyan/60"
         >
           <option value="5">🔔 5 min before</option>
@@ -1503,7 +1503,7 @@
         // skip it and remind at the event time instead.
         const passed = lead > 0 && fire < now + 30000;
         if (passed) fire = at.getTime();
-        return { at: at.getTime(), fire, timeText: t, lead, passed, own: own !== null };
+        return { at: at.getTime(), fire, timeText: t, lead, passed, own: own !== null, relative };
       }
 
       function canSetPhoneReminders() {
@@ -1515,7 +1515,13 @@
       function syncPhoneReminder(mem, { announce = false } = {}) {
         if (!canSetPhoneReminders() || !mem) return false;
         const N = window.EchoVaultNative;
-        const want = mem.doneAt || mem.reminderOff ? null : reminderTimesFor(mem);
+        let want = mem.doneAt || mem.reminderOff ? null : reminderTimesFor(mem);
+        // The main 🔔 setting is the default for new notes: a note keeps the lead it got when its
+        // reminder was first set, so changing the setting later doesn't move it.
+        if (want && !want.relative && !want.own) {
+          mem.reminderLeadMin = want.lead;
+          want = reminderTimesFor(mem);
+        }
         if (!want) {
           if (mem.reminderFireAt) {
             try { N.cancelReminder(mem.id); } catch (_) {}
@@ -2185,7 +2191,7 @@
         wrap.innerHTML = `
           <div class="w-full max-w-sm rounded-2xl bg-ev-surface border border-ev-border p-3 space-y-1">
             <p class="px-3 pt-1 pb-2 text-xs text-ev-muted">Reminder for ${escapeHtml(evText || 'this note')}${mem.reminderOff ? ' (off now)' : ''}</p>
-            ${opt('main', `Main setting (${leadLabel(mainLead)})`, !mem.reminderOff && own === null)}
+            ${opt('main', `Default for new notes (${leadLabel(mainLead)})`, false)}
             ${[0, ...REMINDER_LEAD_CHOICES].map((m) => opt(m, m ? leadLabel(m) : 'At the time', !mem.reminderOff && own === m)).join('')}
             ${opt('off', 'Turn off this reminder', !!mem.reminderOff)}
             <p class="px-3 pt-2 text-[11px] text-ev-muted">If the time you pick has already passed, the reminder comes at the event time.</p>
@@ -4778,12 +4784,14 @@
           leadSel.classList.remove('hidden');
           leadSel.value = String(reminderLeadMinutes());
           leadSel.addEventListener('change', async () => {
+            // Notes that already have a reminder keep it: pin them to the old default first.
+            const oldLead = reminderLeadMinutes();
+            const all = await dbApi.getAll();
+            const pin = all.filter((m) => m.reminderFireAt && !(REMINDER_LEAD_CHOICES.includes(m.reminderLeadMin) || m.reminderLeadMin === 0));
+            pin.forEach((m) => { m.reminderLeadMin = typeof m.reminderLead === 'number' ? m.reminderLead : oldLead; });
+            if (pin.length) await dbApi.putMany(pin);
             try { localStorage.setItem(REMINDER_LEAD_KEY, leadSel.value); } catch (_) {}
-            const r = await resyncAllReminders();
-            const label = leadLabel(Number(leadSel.value));
-            showNotice(`Reminders now come ${label}.` +
-              (r.upcoming ? ` ${r.upcoming} upcoming reminder${r.upcoming === 1 ? '' : 's'} updated.` : '') +
-              (r.passed ? ` For ${r.passed}, ${label} has already passed, so ${r.passed === 1 ? 'it comes' : 'they come'} at the event time.` : ''), 8000);
+            showNotice(`New notes will be reminded ${leadLabel(Number(leadSel.value))}. Notes you already have keep their reminders; tap a note's 🔔 to change one.`, 7000);
           });
         }
       }
