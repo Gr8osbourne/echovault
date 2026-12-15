@@ -6,23 +6,20 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
-import android.content.ContentResolver;
-import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.media.MediaRecorder;
-import android.net.Uri;
 import android.os.Build;
-import android.os.Environment;
+import android.os.Handler;
 import android.os.IBinder;
-import android.os.ParcelFileDescriptor;
+import android.os.Looper;
 import android.os.SystemClock;
-import android.provider.MediaStore;
 import android.util.Log;
 import android.widget.Toast;
 
+import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -30,8 +27,8 @@ import java.util.Locale;
 /**
  * Records one note at a time in the background. Started by the home-screen widget (or the app),
  * it runs as a microphone foreground service so it keeps recording with nothing on screen.
- * Each note is saved as an .m4a (AAC) file in Recordings/EchoVault, which EchoVault's Import
- * button (or the share sheet) brings in as a queued note for Whisper.
+ * Each note is saved as an .m4a (AAC) file in the app's private inbox; the EchoVault screen in
+ * this app picks it up as a note and transcribes it with Whisper.
  */
 public class RecorderService extends Service {
     private static final String TAG = "EchoVaultRecorder";
@@ -49,11 +46,17 @@ public class RecorderService extends Service {
     /** SystemClock.elapsedRealtime() when the current recording started (for the widget timer). */
     private static volatile long sStartedElapsed = 0L;
 
+    private static Runnable sOnSaved;
+
     private MediaRecorder recorder;
-    private ParcelFileDescriptor outputFd;
-    private Uri outputUri;
-    private String outputName;
+    private File partialFile;
+    private File outputFile;
     private long startedWall;
+
+    /** The open EchoVault screen listens so a new note shows up straight away. */
+    public static void setOnSavedListener(Runnable r) {
+        sOnSaved = r;
+    }
 
     public static boolean isRecording() {
         return sRecording;
@@ -124,30 +127,22 @@ public class RecorderService extends Service {
         } catch (RuntimeException e) {
             // Mic permission missing, or Android refused a background microphone start.
             Log.w(TAG, "startForeground refused", e);
-            toast("EchoVault Recorder couldn't use the microphone. Open the app to allow it.");
+            toast("EchoVault couldn't use the microphone. Open the app to allow it.");
             return false;
         }
     }
 
     private boolean startRecording() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            toast("Allow the microphone in EchoVault Recorder first.");
+            toast("Open EchoVault and allow the microphone first.");
             return false;
         }
         startedWall = System.currentTimeMillis();
-        outputName = "EchoVault_" + new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(new Date(startedWall)) + ".m4a";
-        ContentResolver resolver = getContentResolver();
+        String name = "EchoVault_" + new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(new Date(startedWall)) + ".m4a";
+        File dir = LocalFiles.inboxDir(this);
+        outputFile = new File(dir, name);
+        partialFile = new File(dir, "." + name + ".partial");
         try {
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.MediaColumns.DISPLAY_NAME, outputName);
-            values.put(MediaStore.MediaColumns.MIME_TYPE, "audio/mp4");
-            values.put(MediaStore.MediaColumns.RELATIVE_PATH, folder());
-            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
-            outputUri = resolver.insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
-            if (outputUri == null) throw new IllegalStateException("No file for the recording");
-            outputFd = resolver.openFileDescriptor(outputUri, "rw");
-            if (outputFd == null) throw new IllegalStateException("Couldn't open the recording file");
-
             recorder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? new MediaRecorder(this) : new MediaRecorder();
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
@@ -155,7 +150,7 @@ public class RecorderService extends Service {
             recorder.setAudioChannels(1);
             recorder.setAudioSamplingRate(44100);
             recorder.setAudioEncodingBitRate(64000);
-            recorder.setOutputFile(outputFd.getFileDescriptor());
+            recorder.setOutputFile(partialFile.getAbsolutePath());
             recorder.prepare();
             recorder.start();
         } catch (Exception e) {
@@ -190,20 +185,19 @@ public class RecorderService extends Service {
             toast("Too short, not saved.");
             return;
         }
-        if (outputUri != null) {
-            try {
-                ContentValues done = new ContentValues();
-                done.put(MediaStore.MediaColumns.IS_PENDING, 0);
-                getContentResolver().update(outputUri, done, null, null);
+        if (partialFile != null && outputFile != null) {
+            if (partialFile.length() > 0 && partialFile.renameTo(outputFile)) {
                 long secs = Math.max(1, (System.currentTimeMillis() - startedWall) / 1000);
-                postSavedNotification(outputUri, outputName, secs);
-                toast("Saved to " + folder() + " (" + secs + " s)");
-            } catch (RuntimeException e) {
-                Log.e(TAG, "Couldn't finish the file", e);
-                toast("Couldn't save the recording: " + e.getMessage());
+                postSavedNotification(secs);
+                Runnable r = sOnSaved;
+                if (r != null) new Handler(Looper.getMainLooper()).post(r);
+            } else {
+                deleteOutput();
+                toast("Couldn't save the recording.");
             }
         }
-        outputUri = null;
+        partialFile = null;
+        outputFile = null;
     }
 
     private void releaseRecorder() {
@@ -214,30 +208,14 @@ public class RecorderService extends Service {
             }
             recorder = null;
         }
-        if (outputFd != null) {
-            try {
-                outputFd.close();
-            } catch (Exception ignored) {
-            }
-            outputFd = null;
-        }
     }
 
     private void deleteOutput() {
-        if (outputUri != null) {
-            try {
-                getContentResolver().delete(outputUri, null, null);
-            } catch (RuntimeException ignored) {
-            }
-            outputUri = null;
+        if (partialFile != null) {
+            //noinspection ResultOfMethodCallIgnored
+            partialFile.delete();
+            partialFile = null;
         }
-    }
-
-    static String folder() {
-        String base = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                ? Environment.DIRECTORY_RECORDINGS
-                : Environment.DIRECTORY_MUSIC;
-        return base + "/EchoVault";
     }
 
     static void createChannels(Context context) {
@@ -248,7 +226,7 @@ public class RecorderService extends Service {
         rec.setShowBadge(false);
         nm.createNotificationChannel(rec);
         NotificationChannel saved = new NotificationChannel(CHANNEL_SAVED, "Saved notes", NotificationManager.IMPORTANCE_DEFAULT);
-        saved.setDescription("A note was saved; tap Send to share it to EchoVault");
+        saved.setDescription("A note was saved to EchoVault");
         saved.setSound(null, null);
         nm.createNotificationChannel(saved);
     }
@@ -276,29 +254,24 @@ public class RecorderService extends Service {
         return b.build();
     }
 
-    private void postSavedNotification(Uri uri, String name, long secs) {
+    private void postSavedNotification(long secs) {
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm == null) return;
-        Intent send = new Intent(Intent.ACTION_SEND)
-                .setType("audio/mp4")
-                .putExtra(Intent.EXTRA_STREAM, uri)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        Intent chooser = Intent.createChooser(send, "Send note to EchoVault")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        PendingIntent share = PendingIntent.getActivity(this, (int) (System.currentTimeMillis() & 0xffff),
-                chooser, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent open = PendingIntent.getActivity(this, 13,
+                new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification n = new Notification.Builder(this, CHANNEL_SAVED)
                 .setSmallIcon(R.drawable.ic_notify_mic)
-                .setContentTitle("Note saved (" + secs + " s)")
-                .setContentText(name + " in " + folder())
+                .setContentTitle("Note saved to EchoVault (" + secs + " s)")
+                .setContentText("Open EchoVault to see it transcribed")
                 .setAutoCancel(true)
-                .setContentIntent(share)
-                .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon) null, "Send to EchoVault", share).build())
+                .setTimeoutAfter(30 * 60 * 1000L)
+                .setContentIntent(open)
                 .build();
         try {
             nm.notify(NOTIFY_SAVED, n);
         } catch (SecurityException ignored) {
-            // Notifications not allowed: the toast still says it was saved.
+            toast("Note saved to EchoVault (" + secs + " s)");
         }
     }
 

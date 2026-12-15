@@ -1,171 +1,292 @@
 package my.echovault.recorder;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.appwidget.AppWidgetManager;
+import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
 import android.graphics.Insets;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
-import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
+import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
 
-/** Setup screen: allow the mic once, add the widget, and a plain Record button. */
+/**
+ * EchoVault itself: the web app (bundled in assets/web) in a WebView, plus the native pieces
+ * WebView lacks (speech, read aloud, calendar, other apps) and the widget's inbox.
+ */
 public class MainActivity extends Activity {
+    static final String HOST = "appassets.androidplatform.net";
+    static final String START_URL = "https://" + HOST + "/index.html";
     private static final int REQ_PERMS = 1;
-    private static final int CANVAS = 0xFF0B0D10;
-    private static final int SURFACE = 0xFF151921;
-    private static final int BORDER = 0xFF232936;
-    private static final int TEXT = 0xFFF4F6F8;
-    private static final int MUTED = 0xFF8B93A1;
-    private static final int CORAL = 0xFFFF5A36;
-    private static final int CYAN = 0xFF38BDF8;
+    private static final int REQ_FILES = 2;
+    private static final String PREFS = "echovault_app";
+    private static final String KEY_WIDGET_OFFERED = "widgetOffered";
 
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private TextView status;
-    private Button allowBtn;
-    private Button recordBtn;
-    private Button widgetBtn;
+    private WebView web;
+    private NativeBridge bridge;
+    private PermissionRequest pendingWebPermission;
+    private ValueCallback<Uri[]> pendingFileCallback;
+    private boolean pageReady = false;
 
-    private final Runnable tick = new Runnable() {
-        @Override
-        public void run() {
-            refresh();
-            handler.postDelayed(this, 1000);
-        }
-    };
-
+    @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         RecorderService.createChannels(this);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(CANVAS);
-        scroll.setFillViewport(true);
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(20);
-        col.setPadding(pad, pad, pad, pad);
-        scroll.addView(col);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF0B0D10);
+        web = new WebView(this);
+        web.setBackgroundColor(0xFF0B0D10);
+        root.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        applyInsets(root);
+        setContentView(root);
 
-        TextView title = text("EchoVault Recorder", 22, TEXT);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        col.addView(title);
-        col.addView(text("Tap the home-screen widget to record a note with nothing opening. Tap it again to stop. "
-                + "Notes are saved in " + RecorderService.folder() + ".", 14, MUTED), spaced(8));
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setJavaScriptCanOpenWindowsAutomatically(false);
+        s.setSupportMultipleWindows(false);
 
-        status = text("", 15, TEXT);
-        col.addView(status, spaced(20));
+        bridge = new NativeBridge(this, web);
+        web.addJavascriptInterface(bridge, "EchoVaultNative");
 
-        allowBtn = button("Allow microphone", CYAN);
-        allowBtn.setOnClickListener(v -> askPermissions());
-        col.addView(allowBtn, spaced(16));
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                return LocalFiles.serve(MainActivity.this, request.getUrl());
+            }
 
-        widgetBtn = button("Add widget to home screen", CYAN);
-        widgetBtn.setOnClickListener(v -> pinWidget());
-        col.addView(widgetBtn, spaced(12));
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri url = request.getUrl();
+                if (HOST.equals(url.getHost())) return false;
+                openExternal(url.toString());
+                return true;
+            }
 
-        recordBtn = button("Record", CORAL);
-        recordBtn.setOnClickListener(v -> toggleRecording());
-        col.addView(recordBtn, spaced(12));
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageReady = true;
+            }
+        });
 
-        TextView how = text("Getting notes into EchoVault\n\n"
-                + "1. After a note is saved, tap \"Send to EchoVault\" in the notification and pick EchoVault "
-                + "(works when EchoVault is installed on the home screen).\n\n"
-                + "2. Or open EchoVault, tap Import, and pick the files in " + RecorderService.folder()
-                + ". Notes already imported are skipped.\n\n"
-                + "Then tap Upgrade Queued in EchoVault to transcribe them with Whisper.", 14, MUTED);
-        col.addView(how, spaced(28));
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                runOnUiThread(() -> handleWebPermission(request));
+            }
 
-        applyInsets(scroll);
-        setContentView(scroll);
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (pendingFileCallback != null) pendingFileCallback.onReceiveValue(null);
+                pendingFileCallback = callback;
+                try {
+                    Intent pick = params.createIntent();
+                    if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    }
+                    startActivityForResult(pick, REQ_FILES);
+                    return true;
+                } catch (ActivityNotFoundException e) {
+                    pendingFileCallback = null;
+                    return false;
+                }
+            }
+        });
+
+        RecorderService.setOnSavedListener(() -> runOnUiThread(this::pullInbox));
+
+        if (savedInstanceState != null) {
+            web.restoreState(savedInstanceState);
+        } else {
+            web.loadUrl(START_URL);
+        }
+        askPermissionsIfNeeded();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        handler.post(tick);
+        web.onResume();
         RecordWidgetProvider.updateAll(this);
+        if (pageReady) pullInbox();
     }
 
     @Override
     protected void onPause() {
-        handler.removeCallbacks(tick);
+        web.onPause();
         super.onPause();
     }
 
-    private void refresh() {
-        boolean mic = RecordWidgetProvider.hasMic(this);
-        boolean recording = RecorderService.isRecording();
-        allowBtn.setVisibility(mic ? View.GONE : View.VISIBLE);
-        recordBtn.setEnabled(mic);
-        if (!mic) {
-            status.setText("Step 1: allow the microphone so the widget can record.");
-        } else if (recording) {
-            long secs = (SystemClock.elapsedRealtime() - RecorderService.startedElapsed()) / 1000;
-            status.setText(String.format(java.util.Locale.US, "Recording… %d:%02d", secs / 60, secs % 60));
-        } else {
-            status.setText("Ready. Add the widget, then tap it to record.");
-        }
-        recordBtn.setText(recording ? "Stop and save" : "Record");
+    @Override
+    protected void onDestroy() {
+        RecorderService.setOnSavedListener(null);
+        if (bridge != null) bridge.shutdown();
+        if (web != null) web.destroy();
+        super.onDestroy();
     }
 
-    private void askPermissions() {
-        List<String> perms = new ArrayList<>();
-        perms.add(Manifest.permission.RECORD_AUDIO);
-        if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS);
-        requestPermissions(perms.toArray(new String[0]), REQ_PERMS);
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        web.saveState(outState);
+    }
+
+    private void pullInbox() {
+        web.evaluateJavascript("window.__evPullInbox && window.__evPullInbox()", null);
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        web.evaluateJavascript("(window.__evBack && window.__evBack()) ? 1 : 0", value -> {
+            if ("1".equals(value)) return;
+            moveTaskToBack(true);
+        });
+    }
+
+    void openExternal(String url) {
+        try {
+            Intent i = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+            i.addCategory(Intent.CATEGORY_BROWSABLE);
+            i.setComponent(null);
+            i.setSelector(null);
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "No app can open this link.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    // ---- Permissions ----
+
+    private void askPermissionsIfNeeded() {
+        List<String> need = new ArrayList<>();
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            need.add(Manifest.permission.RECORD_AUDIO);
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            need.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        if (!need.isEmpty()) {
+            requestPermissions(need.toArray(new String[0]), REQ_PERMS);
+        } else {
+            offerWidgetOnce();
+        }
+    }
+
+    private void handleWebPermission(PermissionRequest request) {
+        boolean wantsMic = false;
+        for (String r : request.getResources()) {
+            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) wantsMic = true;
+        }
+        if (!wantsMic) {
+            request.deny();
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+        } else {
+            if (pendingWebPermission != null) pendingWebPermission.deny();
+            pendingWebPermission = request;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERMS);
+        }
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        boolean mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        if (pendingWebPermission != null) {
+            if (mic) pendingWebPermission.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            else pendingWebPermission.deny();
+            pendingWebPermission = null;
+        }
         RecordWidgetProvider.updateAll(this);
-        refresh();
-        if (!RecordWidgetProvider.hasMic(this)) {
-            Toast.makeText(this, "Without the microphone the widget can't record. You can allow it in Settings > Apps.", Toast.LENGTH_LONG).show();
+        if (mic) {
+            offerWidgetOnce();
+        } else {
+            Toast.makeText(this, "EchoVault needs the microphone to record. You can allow it in Settings > Apps > EchoVault.", Toast.LENGTH_LONG).show();
         }
     }
 
-    private void toggleRecording() {
-        String action = RecorderService.isRecording() ? RecorderService.ACTION_STOP : RecorderService.ACTION_START;
-        startForegroundService(RecorderService.intent(this, action));
-        handler.postDelayed(this::refresh, 400);
+    // ---- Widget ----
+
+    private void offerWidgetOnce() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (prefs.getBoolean(KEY_WIDGET_OFFERED, false)) return;
+        AppWidgetManager mgr = getSystemService(AppWidgetManager.class);
+        if (mgr == null || !mgr.isRequestPinAppWidgetSupported()) return;
+        int[] existing = mgr.getAppWidgetIds(new ComponentName(this, RecordWidgetProvider.class));
+        if (existing != null && existing.length > 0) return;
+        prefs.edit().putBoolean(KEY_WIDGET_OFFERED, true).apply();
+        new AlertDialog.Builder(this)
+                .setTitle("Add the Record widget?")
+                .setMessage("Tap it on your home screen to record a note without opening EchoVault. Tap again to stop. The note shows up here next time you open the app.")
+                .setPositiveButton("Add widget", (d, w) -> pinWidget())
+                .setNegativeButton("Not now", null)
+                .show();
     }
 
-    private void pinWidget() {
+    void pinWidget() {
         AppWidgetManager mgr = getSystemService(AppWidgetManager.class);
         if (mgr != null && mgr.isRequestPinAppWidgetSupported()) {
             mgr.requestPinAppWidget(new ComponentName(this, RecordWidgetProvider.class), null, null);
         } else {
-            Toast.makeText(this, "Long-press the home screen, tap Widgets, and find EchoVault Recorder.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Long-press the home screen, tap Widgets, and find EchoVault.", Toast.LENGTH_LONG).show();
         }
     }
 
+    // ---- File picker (EchoVault's Import button) ----
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_FILES || pendingFileCallback == null) return;
+        Uri[] result = null;
+        if (resultCode == RESULT_OK && data != null) {
+            if (data.getClipData() != null) {
+                int n = data.getClipData().getItemCount();
+                result = new Uri[n];
+                for (int i = 0; i < n; i++) result[i] = data.getClipData().getItemAt(i).getUri();
+            } else if (data.getData() != null) {
+                result = new Uri[]{data.getData()};
+            }
+        }
+        pendingFileCallback.onReceiveValue(result);
+        pendingFileCallback = null;
+    }
+
     private void applyInsets(View root) {
-        final int base = dp(0);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             int top, bottom, left, right;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 top = i.top; bottom = i.bottom; left = i.left; right = i.right;
             } else {
                 top = insets.getSystemWindowInsetTop();
@@ -173,44 +294,8 @@ public class MainActivity extends Activity {
                 left = insets.getSystemWindowInsetLeft();
                 right = insets.getSystemWindowInsetRight();
             }
-            v.setPadding(base + left, base + top, base + right, base + bottom);
+            v.setPadding(left, top, right, bottom);
             return insets;
         });
-    }
-
-    private TextView text(String s, int sp, int color) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        t.setTextColor(color);
-        t.setLineSpacing(0, 1.15f);
-        return t;
-    }
-
-    private Button button(String label, int accent) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setTextColor(TEXT);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        b.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(SURFACE);
-        bg.setCornerRadius(dp(14));
-        bg.setStroke(dp(2), accent);
-        b.setBackground(bg);
-        b.setMinHeight(dp(52));
-        return b;
-    }
-
-    private LinearLayout.LayoutParams spaced(int topDp) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(topDp);
-        return lp;
-    }
-
-    private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
     }
 }

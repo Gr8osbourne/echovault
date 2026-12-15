@@ -1,0 +1,382 @@
+package my.echovault.recorder;
+
+import android.content.ContentValues;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.CalendarContract;
+import android.provider.MediaStore;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.ParseException;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
+
+/** The window.EchoVaultNative object the web app talks to. */
+final class NativeBridge {
+    private final MainActivity activity;
+    private final WebView web;
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    // Speech recognition (live draft, voice Ask)
+    private SpeechRecognizer recognizer;
+    private int speechId = -1;
+    private boolean speechEnded = true;
+
+    // Read aloud
+    private TextToSpeech tts;
+    private boolean ttsReady = false;
+    private Runnable pendingSpeak;
+
+    NativeBridge(MainActivity activity, WebView web) {
+        this.activity = activity;
+        this.web = web;
+    }
+
+    void shutdown() {
+        main.post(() -> {
+            if (recognizer != null) {
+                recognizer.destroy();
+                recognizer = null;
+            }
+            if (tts != null) {
+                tts.shutdown();
+                tts = null;
+            }
+        });
+    }
+
+    private void js(String code) {
+        main.post(() -> web.evaluateJavascript(code, null));
+    }
+
+    // ------------------------------------------------------------------ speech
+
+    @JavascriptInterface
+    public void speechStart(int id, String lang, boolean interim) {
+        main.post(() -> startListening(id, lang));
+    }
+
+    @JavascriptInterface
+    public void speechStop(int id) {
+        main.post(() -> {
+            if (id == speechId && !speechEnded && recognizer != null) recognizer.stopListening();
+        });
+    }
+
+    @JavascriptInterface
+    public void speechAbort(int id) {
+        main.post(() -> {
+            if (id == speechId && !speechEnded) {
+                if (recognizer != null) recognizer.cancel();
+                endSpeech(id);
+            }
+        });
+    }
+
+    private void speechEvent(int id, String type, JSONObject payload) {
+        js("window.__evSpeechEvent && window.__evSpeechEvent(" + id + "," + JSONObject.quote(type) + ","
+                + (payload == null ? "{}" : payload.toString()) + ")");
+    }
+
+    private void endSpeech(int id) {
+        if (id == speechId) speechEnded = true;
+        speechEvent(id, "end", null);
+    }
+
+    private void speechError(int id, String error) {
+        try {
+            speechEvent(id, "error", new JSONObject().put("error", error));
+        } catch (JSONException ignored) {
+        }
+        endSpeech(id);
+    }
+
+    private void startListening(int id, String lang) {
+        if (!SpeechRecognizer.isRecognitionAvailable(activity)) {
+            speechError(id, "service-not-allowed");
+            return;
+        }
+        if (speechId != -1 && !speechEnded) {
+            int old = speechId;
+            if (recognizer != null) recognizer.cancel();
+            endSpeech(old);
+        }
+        if (recognizer == null) {
+            recognizer = SpeechRecognizer.createSpeechRecognizer(activity);
+            recognizer.setRecognitionListener(new Listener());
+        }
+        speechId = id;
+        speechEnded = false;
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, activity.getPackageName())
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L);
+        if (lang != null && !lang.isEmpty()) {
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang);
+        }
+        try {
+            recognizer.startListening(intent);
+        } catch (RuntimeException e) {
+            speechError(id, "audio-capture");
+        }
+    }
+
+    private final class Listener implements RecognitionListener {
+        private void result(Bundle b, boolean isFinal) {
+            if (speechEnded || b == null) return;
+            ArrayList<String> texts = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+            String text = texts != null && !texts.isEmpty() ? texts.get(0) : "";
+            float[] scores = b.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES);
+            try {
+                JSONObject r = new JSONObject().put("t", text).put("f", isFinal)
+                        .put("c", scores != null && scores.length > 0 ? scores[0] : 0);
+                speechEvent(speechId, "result", new JSONObject().put("results", new JSONArray().put(r)));
+            } catch (JSONException ignored) {
+            }
+        }
+
+        @Override public void onReadyForSpeech(Bundle params) { if (!speechEnded) speechEvent(speechId, "start", null); }
+        @Override public void onBeginningOfSpeech() { if (!speechEnded) speechEvent(speechId, "speechstart", null); }
+        @Override public void onRmsChanged(float rmsdB) {}
+        @Override public void onBufferReceived(byte[] buffer) {}
+        @Override public void onEndOfSpeech() {}
+        @Override public void onEvent(int eventType, Bundle params) {}
+        @Override public void onPartialResults(Bundle partialResults) { result(partialResults, false); }
+
+        @Override
+        public void onResults(Bundle results) {
+            if (speechEnded) return;
+            result(results, true);
+            endSpeech(speechId);
+        }
+
+        @Override
+        public void onError(int error) {
+            if (speechEnded) return;
+            String code;
+            switch (error) {
+                case SpeechRecognizer.ERROR_NO_MATCH:
+                case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
+                    code = "no-speech"; break;
+                case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
+                    code = "not-allowed"; break;
+                case SpeechRecognizer.ERROR_NETWORK:
+                case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
+                case SpeechRecognizer.ERROR_SERVER:
+                    code = "network"; break;
+                case SpeechRecognizer.ERROR_AUDIO:
+                    code = "audio-capture"; break;
+                case 12: // ERROR_LANGUAGE_NOT_SUPPORTED (API 31)
+                case 13: // ERROR_LANGUAGE_UNAVAILABLE (API 31)
+                    code = "language-not-supported"; break;
+                default:
+                    code = "aborted";
+            }
+            speechError(speechId, code);
+        }
+    }
+
+    // ------------------------------------------------------------------ read aloud
+
+    @JavascriptInterface
+    public void ttsSpeak(String text, String lang, double rate) {
+        main.post(() -> {
+            Runnable speak = () -> {
+                if (lang != null && !lang.isEmpty()) tts.setLanguage(Locale.forLanguageTag(lang));
+                tts.setSpeechRate((float) Math.max(0.5, Math.min(2.0, rate)));
+                String t = text == null ? "" : text;
+                int max = TextToSpeech.getMaxSpeechInputLength();
+                if (t.length() > max) t = t.substring(0, max);
+                tts.speak(t, TextToSpeech.QUEUE_FLUSH, null, "ev" + System.nanoTime());
+            };
+            if (tts == null) {
+                pendingSpeak = speak;
+                tts = new TextToSpeech(activity, status -> main.post(() -> {
+                    ttsReady = status == TextToSpeech.SUCCESS;
+                    if (!ttsReady) {
+                        js("window.__evTtsEvent && window.__evTtsEvent('error')");
+                        Toast.makeText(activity, "Read aloud isn't available on this phone.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override public void onStart(String id) { js("window.__evTtsEvent && window.__evTtsEvent('start')"); }
+                        @Override public void onDone(String id) { js("window.__evTtsEvent && window.__evTtsEvent('end')"); }
+                        @Override public void onError(String id) { js("window.__evTtsEvent && window.__evTtsEvent('error')"); }
+                    });
+                    if (pendingSpeak != null) {
+                        Runnable r = pendingSpeak;
+                        pendingSpeak = null;
+                        r.run();
+                    }
+                }));
+            } else if (ttsReady) {
+                speak.run();
+            } else {
+                pendingSpeak = speak;
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void ttsStop() {
+        main.post(() -> {
+            pendingSpeak = null;
+            if (tts != null && ttsReady) tts.stop();
+        });
+    }
+
+    // ------------------------------------------------------------------ other apps
+
+    @JavascriptInterface
+    public void openExternal(String url) {
+        main.post(() -> activity.openExternal(url));
+    }
+
+    @JavascriptInterface
+    public void pinWidget() {
+        main.post(activity::pinWidget);
+    }
+
+    /** A file the web app "downloads": an .ics opens Calendar's add-event screen; anything else goes to Downloads. */
+    @JavascriptInterface
+    public void saveFile(String name, String mime, String text) {
+        main.post(() -> {
+            String n = name == null ? "download" : name;
+            if (n.toLowerCase(Locale.ROOT).endsWith(".ics") || (mime != null && mime.contains("calendar"))) {
+                openCalendar(text == null ? "" : text);
+            } else {
+                saveToDownloads(n, mime, text == null ? "" : text);
+            }
+        });
+    }
+
+    private void openCalendar(String ics) {
+        String summary = "", description = "", rrule = null;
+        Long start = null, end = null;
+        boolean inEvent = false;
+        for (String raw : ics.split("\r?\n")) {
+            String line = raw.trim();
+            if (line.equals("BEGIN:VEVENT")) { inEvent = true; continue; }
+            if (line.equals("END:VEVENT")) break;
+            if (!inEvent || line.startsWith("BEGIN:VALARM")) { if (line.startsWith("BEGIN:VALARM")) inEvent = false; continue; }
+            int colon = line.indexOf(':');
+            if (colon < 0) continue;
+            String key = line.substring(0, colon).split(";")[0];
+            String val = line.substring(colon + 1);
+            switch (key) {
+                case "SUMMARY": summary = unescape(val); break;
+                case "DESCRIPTION": description = unescape(val); break;
+                case "DTSTART": start = parseIcsTime(val); break;
+                case "DTEND": end = parseIcsTime(val); break;
+                case "RRULE": rrule = val; break;
+                default: break;
+            }
+        }
+        Intent i = new Intent(Intent.ACTION_INSERT)
+                .setData(CalendarContract.Events.CONTENT_URI)
+                .putExtra(CalendarContract.Events.TITLE, summary.isEmpty() ? "EchoVault Reminder" : summary)
+                .putExtra(CalendarContract.Events.DESCRIPTION, description);
+        if (start != null) i.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start.longValue());
+        if (end != null) i.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end.longValue());
+        if (rrule != null) i.putExtra(CalendarContract.Events.RRULE, rrule);
+        try {
+            activity.startActivity(i);
+        } catch (RuntimeException e) {
+            Toast.makeText(activity, "No calendar app found.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static String unescape(String s) {
+        return s.replace("\\n", "\n").replace("\\N", "\n").replace("\\,", ",").replace("\;", ";").replace("\\\\", "\\");
+    }
+
+    private static Long parseIcsTime(String v) {
+        try {
+            if (v.endsWith("Z")) {
+                SimpleDateFormat f = new SimpleDateFormat("yyyyMMdd'T'HHmmss'Z'", Locale.US);
+                f.setTimeZone(TimeZone.getTimeZone("UTC"));
+                return f.parse(v).getTime();
+            }
+            if (v.length() == 8) {
+                return new SimpleDateFormat("yyyyMMdd", Locale.US).parse(v).getTime();
+            }
+            return new SimpleDateFormat("yyyyMMdd'T'HHmmss", Locale.US).parse(v).getTime();
+        } catch (ParseException | NullPointerException e) {
+            return null;
+        }
+    }
+
+    private void saveToDownloads(String name, String mime, String text) {
+        try {
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            v.put(MediaStore.MediaColumns.MIME_TYPE, mime == null || mime.isEmpty() ? "application/octet-stream" : mime.split(";")[0]);
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/EchoVault");
+            Uri uri = activity.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (uri == null) throw new IllegalStateException("no file");
+            try (OutputStream out = activity.getContentResolver().openOutputStream(uri)) {
+                if (out == null) throw new IllegalStateException("can't write");
+                out.write(text.getBytes(StandardCharsets.UTF_8));
+            }
+            Toast.makeText(activity, "Saved to Download/EchoVault/" + name, Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(activity, "Couldn't save " + name + ": " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // ------------------------------------------------------------------ widget inbox
+
+    @JavascriptInterface
+    public String inboxList() {
+        JSONArray arr = new JSONArray();
+        File[] files = LocalFiles.inboxDir(activity).listFiles();
+        if (files == null) return "[]";
+        Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+        for (File f : files) {
+            if (!f.isFile() || !f.getName().endsWith(".m4a") || f.length() == 0) continue;
+            try {
+                arr.put(new JSONObject().put("name", f.getName()).put("size", f.length()).put("lastModified", f.lastModified()));
+            } catch (JSONException ignored) {
+            }
+        }
+        return arr.toString();
+    }
+
+    @JavascriptInterface
+    public void inboxDone(String name) {
+        if (!LocalFiles.safeName(name)) return;
+        File f = new File(LocalFiles.inboxDir(activity), name);
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
+    }
+
+    @SuppressWarnings("unused")
+    private static String today() {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+    }
+}

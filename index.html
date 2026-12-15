@@ -640,6 +640,137 @@
   </div>
 
   <!-- ==================== APPLICATION LOGIC ==================== -->
+  <!-- ==================== ANDROID APP ADAPTER ====================
+       Only runs inside the EchoVault Android app (WebView with the EchoVaultNative bridge).
+       WebView lacks a few browser features, so the app fills them in:
+       - SpeechRecognition (live draft, voice Ask) -> Android SpeechRecognizer
+       - speechSynthesis (Read Aloud)               -> Android TextToSpeech
+       - window.open (Maps, Waze, WhatsApp)         -> the matching Android app
+       - blob downloads (.ics alarm, Sync JSON)     -> Calendar "add event" / Downloads folder
+       Widget recordings are pulled straight into the vault by the main script (pullNativeInbox). -->
+  <script>
+    (function () {
+      const N = window.EchoVaultNative;
+      if (!N) return;
+      window.__evIsNativeApp = true;
+
+      // ---- Live speech (SpeechRecognition shim) ----
+      const recs = new Map();
+      let nextRecId = 1;
+      class NativeSpeechRecognition {
+        constructor() {
+          this.continuous = false;
+          this.interimResults = false;
+          this.maxAlternatives = 1;
+          this.lang = '';
+          this.onresult = null; this.onerror = null; this.onend = null;
+          this.onstart = null; this.onspeechstart = null; this.onspeechend = null;
+          this._id = nextRecId++;
+        }
+        start() {
+          recs.set(this._id, this);
+          N.speechStart(this._id, String(this.lang || ''), Boolean(this.interimResults));
+        }
+        stop() { N.speechStop(this._id); }
+        abort() { N.speechAbort(this._id); }
+        addEventListener() {}
+        removeEventListener() {}
+      }
+      window.__evSpeechEvent = (id, type, payload) => {
+        const r = recs.get(id);
+        if (!r) return;
+        try {
+          if (type === 'result') {
+            const list = (payload.results || []).map((x) => {
+              const res = [{ transcript: x.t || '', confidence: x.c || 0 }];
+              res.isFinal = Boolean(x.f);
+              res.item = (i) => res[i];
+              return res;
+            });
+            list.item = (i) => list[i];
+            if (r.onresult) r.onresult({ results: list, resultIndex: 0 });
+          } else if (type === 'error') {
+            if (r.onerror) r.onerror({ error: payload.error, message: payload.message || '' });
+          } else if (type === 'start') {
+            if (r.onstart) r.onstart({});
+          } else if (type === 'speechstart') {
+            if (r.onspeechstart) r.onspeechstart({});
+          } else if (type === 'end') {
+            recs.delete(id);
+            if (r.onend) r.onend({});
+          }
+        } catch (err) {
+          console.error('Speech event failed:', err);
+        }
+      };
+      window.SpeechRecognition = NativeSpeechRecognition;
+      window.webkitSpeechRecognition = NativeSpeechRecognition;
+
+      // ---- Read Aloud (speechSynthesis shim) ----
+      class NativeUtterance {
+        constructor(text) {
+          this.text = text || ''; this.lang = ''; this.rate = 1; this.pitch = 1; this.volume = 1; this.voice = null;
+          this.onstart = null; this.onend = null; this.onerror = null;
+        }
+        addEventListener() {}
+        removeEventListener() {}
+      }
+      const synth = {
+        speaking: false, pending: false, paused: false, _cur: null, onvoiceschanged: null,
+        speak(u) {
+          if (this._cur) N.ttsStop();
+          this._cur = u;
+          this.speaking = true;
+          N.ttsSpeak(String(u.text || ''), String(u.lang || ''), Number(u.rate) || 1);
+        },
+        cancel() {
+          if (this._cur) N.ttsStop();
+          this._cur = null;
+          this.speaking = false;
+        },
+        pause() {}, resume() {},
+        getVoices() { return []; },
+        addEventListener() {}, removeEventListener() {}
+      };
+      window.__evTtsEvent = (type) => {
+        const u = synth._cur;
+        if (type === 'start') { if (u && u.onstart) u.onstart({}); return; }
+        synth._cur = null;
+        synth.speaking = false;
+        if (u) {
+          const cb = type === 'error' ? u.onerror : u.onend;
+          if (cb) cb.call(u, {});
+        }
+      };
+      try { Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true }); } catch (_) {}
+      window.SpeechSynthesisUtterance = NativeUtterance;
+
+      // ---- Links to other apps ----
+      window.open = (url) => {
+        if (url) N.openExternal(String(url));
+        return null;
+      };
+
+      // ---- Downloads made from blobs (.ics alarm, brain_index.json) ----
+      const nativeClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        const href = this.href || '';
+        if (this.hasAttribute('download') && href.startsWith('blob:')) {
+          const name = this.getAttribute('download') || 'download';
+          fetch(href)
+            .then((r) => r.blob())
+            .then((b) => b.text().then((text) => N.saveFile(name, b.type || '', text)))
+            .catch((err) => console.error('Save failed:', err));
+          return;
+        }
+        if (/^https?:/i.test(href) && new URL(href).host !== location.host) {
+          N.openExternal(href);
+          return;
+        }
+        return nativeClick.call(this);
+      };
+    })();
+  </script>
   <script>
     (() => {
       'use strict';
@@ -1245,7 +1376,7 @@
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        showNotice(`Alarm .ics downloaded for ${startDate.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`);
+        showNotice(`${window.__evIsNativeApp ? 'Opening Calendar for' : 'Alarm .ics downloaded for'} ${startDate.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`);
       }
 
       /* ==========================================================================
@@ -3648,9 +3779,9 @@
         return file.lastModified || Date.now();
       }
 
-      async function importAudioFiles(fileList) {
+      async function importAudioFiles(fileList, { fromWidget = false } = {}) {
         const files = Array.from(fileList || []);
-        if (!files.length) return;
+        if (!files.length) return 0;
         const all = await dbApi.getAll();
         const seen = new Set(all.map((m) => m.importKey).filter(Boolean));
         const added = [];
@@ -3687,6 +3818,10 @@
             await refreshMemoriesFromDb();
           }, 30);
         }
+        if (fromWidget) {
+          if (added.length) showNotice(`${added.length} widget note${added.length === 1 ? '' : 's'} added. Transcribing…`, 5000);
+          return added.length;
+        }
         const parts = [];
         parts.push(added.length
           ? `Imported ${added.length} recording${added.length === 1 ? '' : 's'}. Tap Upgrade Queued to transcribe.`
@@ -3694,7 +3829,56 @@
         if (skipped) parts.push(`${skipped} already imported.`);
         if (notAudio) parts.push(`${notAudio} not audio, left out.`);
         showNotice(parts.join(' '), 6000);
+        return added.length;
       }
+
+      /* ----- Android app: widget recordings go straight into the vault -----
+       * The EchoVault Recorder widget saves each note in the app's private inbox. Whenever the
+       * app comes to the front, the inbox is read, each file becomes a queued note, the file is
+       * removed only after it is safely in IndexedDB, and Whisper starts on the new notes. */
+      let nativeInboxBusy = false;
+      async function pullNativeInbox() {
+        const N = window.EchoVaultNative;
+        if (!N || nativeInboxBusy) return;
+        nativeInboxBusy = true;
+        try {
+          let list = [];
+          try { list = JSON.parse(N.inboxList() || '[]'); } catch (_) { list = []; }
+          if (!list.length) return;
+          const files = [];
+          const names = [];
+          for (const item of list) {
+            const res = await fetch(`inbox/${encodeURIComponent(item.name)}`);
+            if (!res.ok) continue;
+            const blob = await res.blob();
+            files.push(new File([blob], item.name, { type: 'audio/mp4', lastModified: item.lastModified || Date.now() }));
+            names.push(item.name);
+          }
+          const added = await importAudioFiles(files, { fromWidget: true });
+          names.forEach((name) => N.inboxDone(name)); // in the vault now (or already was)
+          if (added > 0 && !state.whisperBusy) {
+            const fresh = state.memories.filter((m) => isWaitingForWhisper(m) && m.importKey && names.includes(m.importedFrom));
+            if (fresh.length) runWhisperOn(fresh, { offerManualFallback: false, skipSilent: true });
+          }
+        } catch (err) {
+          console.error('Widget inbox failed:', err);
+          showNotice('Couldn’t bring in the widget notes. They are kept and will be tried again.', 6000);
+        } finally {
+          nativeInboxBusy = false;
+        }
+      }
+      window.__evPullInbox = pullNativeInbox;
+
+      // Android back button: close whatever is open; false means nothing was open.
+      window.__evBack = () => {
+        if (document.querySelector('.card-menu:not(.hidden)')) { closeCardMenus(); return true; }
+        if (graphEngine.isOpen) { graphEngine.close(); el.graphModal.classList.add('hidden'); return true; }
+        if (!el.recallDrawer.classList.contains('hidden')) { stopActiveAudioPlayback(); el.recallDrawer.classList.add('hidden'); return true; }
+        if (!el.notesDrawer.classList.contains('hidden')) { stopActiveAudioPlayback(); el.notesDrawer.classList.add('hidden'); return true; }
+        if (!el.actionToast.classList.contains('hidden')) { el.actionToast.classList.add('hidden'); return true; }
+        if (state.isRecording) { stopRecording(); return true; }
+        return false;
+      };
 
       el.importAudioBtn.addEventListener('click', () => el.importAudioInput.click());
       el.importAudioInput.addEventListener('change', async () => {
@@ -4017,7 +4201,7 @@
       const recordOnOpenMode = takeRecordOnOpenRequest();
 
       // Installable app + offline open (https only; file:// and plain-http LAN IPs can't use it).
-      if ('serviceWorker' in navigator && window.isSecureContext) {
+      if ('serviceWorker' in navigator && window.isSecureContext && !window.__evIsNativeApp) {
         window.addEventListener('load', () => {
           navigator.serviceWorker.register('sw.js').catch((err) => console.warn('Service worker not registered:', err));
         });
@@ -4033,6 +4217,7 @@
           await dbApi.init();
           await refreshMemoriesFromDb();
           await takeSharedFiles();
+          await pullNativeInbox();
           scheduleMidnightRollover();
           document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {

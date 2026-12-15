@@ -5,6 +5,9 @@ on:
     branches: [feat/android-record-widget]
     paths:
       - 'android/**'
+      - 'index.html'
+      - 'manifest.webmanifest'
+      - 'icons/**'
       - '.github/workflows/android-recorder.yml'
   workflow_dispatch:
 
