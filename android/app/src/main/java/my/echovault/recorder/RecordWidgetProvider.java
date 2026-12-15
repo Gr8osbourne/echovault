@@ -55,12 +55,12 @@ public class RecordWidgetProvider extends AppWidgetProvider {
             tap = PendingIntent.getForegroundService(context, 22,
                     RecorderService.intent(context, RecorderService.ACTION_STOP),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            // The timer digits sit inside the red circle in the mic's place (v0.19), so nothing moves.
+            // The timer digits sit inside the red square in the mic's place (v0.19), so nothing moves.
             v.setImageViewResource(R.id.widget_icon, R.drawable.w_blank);
             v.setViewVisibility(R.id.widget_label, View.GONE);
             v.setChronometer(R.id.widget_timer, RecorderService.startedElapsed(), null, true);
             v.setViewVisibility(R.id.widget_timer, View.VISIBLE);
-            // Tile keeps its wallpaper colours while recording; only the mic square turns into the red circle.
+            // Tile keeps its wallpaper colours while recording; only the mic square turns red.
             v.setInt(android.R.id.background, "setBackgroundResource", R.drawable.widget_bg_idle);
             v.setInt(R.id.widget_icon, "setBackgroundResource", R.drawable.widget_icon_bg_recording);
         } else {

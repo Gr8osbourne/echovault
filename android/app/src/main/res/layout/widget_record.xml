@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Record widget. @android:id/background lets Android 12+ launchers round it to their own widget
      corners. v0.19: the mic shape stays centred in every state; while recording, the timer digits
-     replace the mic inside the red circle, so nothing moves. -->
+     replace the mic inside the red square, so nothing moves. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
