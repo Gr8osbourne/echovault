@@ -8,15 +8,16 @@
     android:background="@drawable/widget_bg_idle"
     android:gravity="center"
     android:orientation="vertical"
-    android:padding="6dp">
+    android:padding="4dp">
 
     <ImageView
         android:id="@+id/widget_icon"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
+        android:layout_width="54dp"
+        android:layout_height="54dp"
         android:background="@drawable/widget_icon_bg_idle"
         android:contentDescription="@string/widget_record"
-        android:padding="9dp"
+        android:padding="11dp"
+        android:scaleType="fitCenter"
         android:src="@drawable/w_ic_mic" />
 
     <TextView
@@ -28,7 +29,8 @@
         android:maxLines="1"
         android:text="@string/widget_record"
         android:textColor="@color/w_on_container"
-        android:textSize="12sp" />
+        android:textSize="12sp"
+        android:visibility="gone" />
 
     <Chronometer
         android:id="@+id/widget_timer"

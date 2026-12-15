@@ -66,8 +66,8 @@ public class RecordWidgetProvider extends AppWidgetProvider {
                     RecorderService.intent(context, RecorderService.ACTION_START),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             v.setImageViewResource(R.id.widget_icon, R.drawable.w_ic_mic);
-            v.setTextViewText(R.id.widget_label, context.getString(R.string.widget_record));
-            v.setViewVisibility(R.id.widget_label, View.VISIBLE);
+            // v0.16: just a big mic, no "Record" word (it's still the description for screen readers).
+            v.setViewVisibility(R.id.widget_label, View.GONE);
             v.setChronometer(R.id.widget_timer, 0L, null, false);
             v.setViewVisibility(R.id.widget_timer, View.GONE);
             v.setInt(android.R.id.background, "setBackgroundResource", R.drawable.widget_bg_idle);
