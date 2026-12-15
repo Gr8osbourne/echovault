@@ -35,7 +35,7 @@
           // emerald = tertiary, coral = error, border = outline variant.
           colors: {
             ev: Object.fromEntries(['bg', 'surface', 'surfaceHover', 'surfaceHighest', 'border', 'text', 'muted', 'coral', 'cyan', 'amber', 'purple', 'emerald',
-              'onPrimary', 'primaryContainer', 'onPrimaryContainer', 'secondaryContainer', 'onSecondaryContainer']
+              'onPrimary', 'primaryContainer', 'onPrimaryContainer', 'secondaryContainer', 'onSecondaryContainer', 'green']
               .map((k) => [k, `rgb(var(--ev-${k}) / <alpha-value>)`])),
           },
           // Material 3 shapes: 12 dp small, 16 dp medium, 28 dp large (sheets, dialogs).
@@ -57,6 +57,7 @@
       --ev-cyan: 0 99 154; --ev-onPrimary: 255 255 255; --ev-primaryContainer: 206 229 255; --ev-onPrimaryContainer: 0 29 50;
       --ev-purple: 81 96 114; --ev-secondaryContainer: 213 228 247; --ev-onSecondaryContainer: 14 29 42;
       --ev-emerald: 0 106 96; --ev-amber: 140 80 0; --ev-coral: 186 26 26;
+      --ev-green: 20 128 56; /* 'on / OK' green, never taken from the wallpaper */
     }
     html.dark {
       color-scheme: dark;
@@ -65,6 +66,7 @@
       --ev-cyan: 150 204 255; --ev-onPrimary: 0 51 83; --ev-primaryContainer: 0 74 117; --ev-onPrimaryContainer: 206 229 255;
       --ev-purple: 185 200 218; --ev-secondaryContainer: 57 72 88; --ev-onSecondaryContainer: 213 228 247;
       --ev-emerald: 83 219 201; --ev-amber: 255 185 92; --ev-coral: 255 180 171;
+      --ev-green: 110 221 136;
     }
 
     html, body {
@@ -268,7 +270,7 @@
     <div class="max-w-3xl mx-auto flex items-center justify-between gap-2">
       <!-- Brand + Live Vault Stats -->
       <div class="flex items-center gap-2.5">
-        <div class="w-2.5 h-2.5 rounded-full bg-ev-emerald" id="statusDot" title="Notes are saved on this phone"></div>
+        <div class="w-2.5 h-2.5 rounded-full bg-ev-green" id="statusDot" title="Notes are saved on this phone"></div>
         <div class="flex items-baseline gap-2">
           <span id="appBarTitle" class="text-ev-text">EchoVault</span>
           <span id="appVersionTag" class="text-[11px] text-ev-muted">v2.1</span>
@@ -398,7 +400,7 @@
     <div class="relative flex items-start justify-between gap-2 mb-3">
       <div class="min-w-0">
         <div class="flex items-center gap-2">
-          <span class="w-2 h-2 rounded-full bg-ev-emerald"></span>
+          <span class="w-2 h-2 rounded-full bg-ev-green"></span>
           <h3 class="text-base font-semibold text-ev-text">Saved ✓</h3>
           <span id="toastTierTag" class="hidden">saved</span>
         </div>
@@ -428,7 +430,7 @@
         <input id="toastTimeInput" type="text" placeholder="Add a time, e.g. tomorrow 3pm" aria-label="Time"
           class="w-full bg-transparent text-sm text-ev-text placeholder:text-ev-muted/60 focus:outline-none select-text" />
       </label>
-      <p id="toastReminderLine" class="hidden px-1 text-xs text-ev-emerald"></p>
+      <p id="toastReminderLine" class="hidden px-1 text-xs text-ev-green"></p>
       <input id="toastAlarmTitleInput" type="hidden" />
       <div id="toastEntityBadges" class="hidden"></div>
       <div class="flex items-center gap-2 pt-1">
@@ -485,6 +487,7 @@
           <span id="geminiBtnDot" class="w-1.5 h-1.5 rounded-full bg-ev-muted"></span>
           <span id="geminiBtnLabel">Gemini: off</span>
         </button>
+        <p id="geminiModeNote" class="hidden text-xs text-ev-amber"></p>
         <label class="block text-xs text-ev-muted pt-1">Model on this phone</label>
         <select
           id="whisperModelSelect"
@@ -2055,7 +2058,7 @@
           el.orbPulseInner.classList.remove('border-ev-coral/55');
 
           el.captureStatusDot.className = 'w-2 h-2 rounded-full bg-ev-muted/60';
-          el.captureStatusText.textContent = `Tap to record · ${state.captureMode === 'queued' ? 'Accurate' : 'Fast'}`;
+          el.captureStatusText.textContent = captureIdleText();
           el.recordingTimer.classList.add('hidden');
           el.recordingTimer.textContent = '00:00';
           el.ambientBackdrop.style.background = 'radial-gradient(circle at 50% 45%, rgb(var(--ev-cyan) / 0.10) 0%, transparent 60%)';
@@ -2749,7 +2752,7 @@
           const how = memory.reminderLeadPassed
             ? `at the time (${leadLabel(memory.reminderLead)} had passed)`
             : leadLabel(memory.reminderLead);
-          tagsRow.appendChild(makeTagPill(`🔔 ${fireText} · ${how}`, 'bg-ev-emerald/15 text-ev-emerald', () => openReminderMenu(memory.id)));
+          tagsRow.appendChild(makeTagPill(`🔔 ${fireText} · ${how}`, 'bg-ev-green/15 text-ev-green', () => openReminderMenu(memory.id)));
         } else if (memory.reminderOff && canSetPhoneReminders() && !memory.doneAt) {
           tagsRow.appendChild(makeTagPill('🔕 Reminder off', 'bg-ev-bg text-ev-muted', () => openReminderMenu(memory.id)));
         }
@@ -4325,8 +4328,15 @@
         const label = document.getElementById('geminiBtnLabel');
         const dot = document.getElementById('geminiBtnDot');
         const on = !!geminiKey() && geminiOn();
-        label.textContent = on ? 'Gemini: on' : 'Gemini: off';
-        dot.className = `w-1.5 h-1.5 rounded-full ${on ? 'bg-ev-emerald' : 'bg-ev-muted'}`;
+        const online = navigator.onLine !== false;
+        label.textContent = on ? (online ? 'Gemini: on ✓' : 'Gemini: on (offline now)') : (geminiKey() ? 'Gemini: switched off' : 'Gemini: off (no key)');
+        // Green means Gemini will write out the next note. A fixed green, not the wallpaper colour.
+        dot.className = `w-2 h-2 rounded-full ${on && online ? 'bg-ev-green' : on ? 'bg-ev-amber' : 'bg-ev-muted'}`;
+        btn.className = `flex items-center gap-2 w-full justify-center px-3 py-2 rounded-full text-sm font-medium border transition ${on && online
+          ? 'bg-ev-green/15 border-ev-green/40 text-ev-green'
+          : on ? 'bg-ev-amber/10 border-ev-amber/30 text-ev-amber'
+          : 'bg-ev-surface hover:bg-ev-surfaceHover border-ev-border text-ev-muted hover:text-ev-text'}`;
+        if (el.modeHelp) syncCaptureModeToggle();
       }
 
       function openGeminiSettings() {
@@ -4381,6 +4391,8 @@
           lsSet(GEMINI_MODEL_KEY, m && m !== GEMINI_DEFAULT_MODEL ? m : '');
           lsSet(GEMINI_ON_KEY, $('[data-f="on"]').checked ? '' : 'off');
           syncGeminiButton();
+      window.addEventListener('online', syncGeminiButton);
+      window.addEventListener('offline', syncGeminiButton);
         };
         wrap.addEventListener('click', async (e) => {
           if (e.target === wrap) return close();
@@ -4921,6 +4933,11 @@
       //  Accurate (queued): the recording is kept and written out right after you stop, by Gemini
       //  when online or the phone's model offline (autoTranscribeWaiting), no button needed.
       const CAPTURE_MODE_KEY = 'echovault_capture_mode';
+      // Who writes out the next note, shown under the record button.
+      function captureIdleText() {
+        if (state.captureMode !== 'queued') return "Tap to record · Fast · phone's live text";
+        return `Tap to record · Accurate · ${geminiUsable() ? 'Gemini' : "phone's model"}`;
+      }
       function syncCaptureModeToggle() {
         const acc = state.captureMode === 'queued';
         [[el.modeFastBtn, !acc], [el.modeAccurateBtn, acc]].forEach(([b, on]) => {
@@ -4929,8 +4946,13 @@
         });
         el.modeHelp.textContent = acc
           ? 'Accurate: keeps the recording and writes it out as soon as you stop, with Gemini when online (a few seconds) or the model on this phone offline. Best for mixed Malay and English.'
-          : 'Fast: live text appears while you speak and the note is saved at once, as the phone heard it.';
-        if (!state.isRecording) el.captureStatusText.textContent = `Tap to record · ${acc ? 'Accurate' : 'Fast'}`;
+          : 'Fast: the phone writes the text live while you speak and saves the note at once. It doesn\u2019t use Gemini.';
+        if (!state.isRecording) el.captureStatusText.textContent = captureIdleText();
+        const note = document.getElementById('geminiModeNote');
+        if (note) {
+          note.textContent = !acc && geminiKey() && geminiOn() ? 'Fast doesn\u2019t use Gemini: the phone writes the text live. Pick Accurate to use Gemini.' : '';
+          note.classList.toggle('hidden', !note.textContent);
+        }
       }
       [el.modeFastBtn, el.modeAccurateBtn].forEach((b) => b.addEventListener('click', () => {
         state.captureMode = b.dataset.mode === 'queued' ? 'queued' : 'draft';
