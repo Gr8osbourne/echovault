@@ -3773,9 +3773,19 @@
         return e;
       }
 
+      // Last Gemini attempt, for the Gemini settings panel (never holds the key).
+      const GEMINI_LOG_KEY = 'echovault_gemini_last';
+      function logGemini(entry) {
+        try { localStorage.setItem(GEMINI_LOG_KEY, JSON.stringify({ at: new Date().toISOString(), ...entry })); } catch (_) {}
+      }
+      function lastGeminiLog() {
+        try { return JSON.parse(localStorage.getItem(GEMINI_LOG_KEY) || 'null'); } catch (_) { return null; }
+      }
+
+      const GEMINI_TIMEOUT_MS = 75000;
       async function geminiRequest(model, body, key) {
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 120000);
+        const timer = setTimeout(() => ctrl.abort(), GEMINI_TIMEOUT_MS);
         try {
           return await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
             method: 'POST',
@@ -3784,7 +3794,11 @@
             signal: ctrl.signal
           });
         } catch (err) {
-          throw geminiError(err && err.name === 'AbortError' ? 'Gemini took too long' : 'No connection to Gemini');
+          const e = geminiError(err && err.name === 'AbortError'
+            ? `${model} gave no answer within ${GEMINI_TIMEOUT_MS / 1000} s`
+            : `No connection to Gemini (${(err && err.message) || err})`);
+          e.timeout = !!(err && err.name === 'AbortError');
+          throw e;
         } finally {
           clearTimeout(timer);
         }
@@ -3814,6 +3828,8 @@
             { inline_data: { mime_type: geminiAudioMime(mem), data: await blobToBase64(mem.audioBlob) } }
           ] }],
           generationConfig: {
+            // Transcribing needs little reasoning; long "thinking" made a short note time out.
+            thinkingConfig: { thinkingLevel: 'minimal' },
             responseMimeType: 'application/json',
             responseSchema: {
               type: 'OBJECT',
@@ -3836,15 +3852,34 @@
         let res = null;
         let usedModel = chosen;
         let detail = '';
+        let lastTimeout = null;
+        // Each model gets a fresh copy of the settings (a retry may have dropped one).
+        const baseConfig = JSON.parse(JSON.stringify(body.generationConfig));
         const readDetail = async (r) => { try { return ((await r.json()).error || {}).message || ''; } catch (_) { return ''; } };
         outer:
         for (const model of models) {
           usedModel = model;
-          for (let attempt = 0; attempt < 3; attempt++) {
-            res = await geminiRequest(model, body, key);
-            if (res.ok) break outer;
+          body.generationConfig = JSON.parse(JSON.stringify(baseConfig));
+          for (let attempt = 0; attempt < 4; attempt++) {
+            const t0 = performance.now();
+            try {
+              res = await geminiRequest(model, body, key);
+            } catch (e) {
+              logGemini({ model, result: e.userMessage, seconds: Math.round((performance.now() - t0) / 1000), audioBytes: mem.audioBlob.size, mime: body.contents[0].parts[1].inline_data.mime_type });
+              // No answer in time: try the next, faster model rather than waiting longer.
+              if (e.timeout) { lastTimeout = e; res = null; break; }
+              throw e;
+            }
+            const secs = Math.round((performance.now() - t0) / 1000);
+            if (res.ok) { logGemini({ model, result: 'ok', seconds: secs, audioBytes: mem.audioBlob.size, mime: body.contents[0].parts[1].inline_data.mime_type }); break outer; }
             detail = await readDetail(res);
             console.warn('[Gemini]', model, res.status, detail);
+            logGemini({ model, result: `error ${res.status}`, message: detail.slice(0, 400), seconds: secs, audioBytes: mem.audioBlob.size, mime: body.contents[0].parts[1].inline_data.mime_type });
+            // This model doesn't take the thinking setting: ask without it.
+            if (res.status === 400 && /thinking/i.test(detail) && body.generationConfig.thinkingConfig) {
+              delete body.generationConfig.thinkingConfig;
+              continue;
+            }
             // Busy (500/503): wait and try the same model again.
             if (res.status >= 500 && attempt < 1) { await new Promise((r) => setTimeout(r, 2500)); continue; }
             // A format Gemini didn't take: try the other names for the same AAC audio.
@@ -3860,9 +3895,10 @@
             }
             break;
           }
-          // Missing model (404), this model's free limit (429) or busy (5xx): try the next model.
-          if (![404, 429].includes(res.status) && res.status < 500) break;
+          // Timed out, missing model (404), this model's free limit (429) or busy (5xx): next model.
+          if (res && ![404, 429].includes(res.status) && res.status < 500) break;
         }
+        if (!res) throw lastTimeout || geminiError('Gemini gave no answer');
         if (!res.ok) {
           const why = detail ? `: ${detail.slice(0, 140)}` : '';
           if (res.status === 429) throw geminiError(`Gemini's free limit is used up for now (429)${why}`, true);
@@ -3974,6 +4010,15 @@
               ${hasKey ? '<button type="button" data-act="remove" class="ml-auto px-3 py-2 rounded-lg text-xs font-medium text-ev-coral border border-ev-coral/30">Remove key</button>' : ''}
             </div>
             <p data-f="status" class="text-xs text-ev-muted min-h-[1rem]"></p>
+            ${(() => {
+              const l = lastGeminiLog();
+              if (!l) return '';
+              const line = `${l.at} · ${l.model} · ${l.result}${l.message ? ` · ${l.message}` : ''} · ${l.seconds} s · audio ${Math.round((l.audioBytes || 0) / 1024)} KB ${l.mime || ''}`;
+              return `<div class="pt-2 border-t border-ev-border space-y-1">
+                <div class="flex items-center justify-between"><span class="text-xs text-ev-muted">Last Gemini try</span>
+                <button type="button" data-act="copylog" class="text-xs text-ev-cyan">Copy</button></div>
+                <p data-f="log" class="text-[11px] font-mono text-ev-text break-words select-text">${escapeHtml(line)}</p></div>`;
+            })()}
           </div>`;
         document.body.appendChild(wrap);
         const $ = (sel) => wrap.querySelector(sel);
@@ -3991,6 +4036,12 @@
           const act = e.target.closest('[data-act]') && e.target.closest('[data-act]').dataset.act;
           if (!act) return;
           if (act === 'close') return close();
+          if (act === 'copylog') {
+            const text = ($('[data-f="log"]') || {}).textContent || '';
+            try { await navigator.clipboard.writeText(text); showNotice('Copied', 1500); }
+            catch (_) { window.prompt('Copy this:', text); }
+            return;
+          }
           if (act === 'remove') {
             lsSet(GEMINI_KEY_KEY, '');
             showNotice('Gemini key removed from this phone.', 3000);
@@ -4094,8 +4145,12 @@
             if (geminiUsable() && !geminiOffForBatch) {
               setWhisperButtonLabel(`Gemini ${done + 1}/${withAudio.length}`);
               showNotice(`Transcribing ${done + 1} of ${withAudio.length} with Gemini…`, 60000);
+              const gStart = performance.now();
+              const gTick = setInterval(() => {
+                el.upgradeQueuedLabel.textContent = `Gemini ${done + 1}/${withAudio.length} · ${Math.round((performance.now() - gStart) / 1000)}s`;
+              }, 1000);
               try {
-                const g = await geminiTranscribe(mem);
+                const g = await geminiTranscribe(mem).finally(() => clearInterval(gTick));
                 if (g.transcript) { await applyGeminiResult(mem, g); }
                 else { empty++; await markNoSpeech(mem); }
                 done++;
