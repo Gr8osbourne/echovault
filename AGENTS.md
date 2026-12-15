@@ -176,12 +176,13 @@ echovault/
 - **Real on-device Whisper** (tiny/base/small picker) for Upgrade Queued and per-card Transcribe / Re-transcribe, with manual-typing fallback when the model cannot load.
 - **Faster Upgrade Queued**: token cap + repeat block so silent/noisy notes can't loop, silence trimming and skipping, no per-note reload, a pause between notes, a stall watchdog, Whisper on CPU on Android, a seconds counter on the button, GPU/CPU shown in the status line.
 - **Delete with Undo** (KI-10): ⋯ menu on every memory card → Delete; a 6 s Undo toast restores it exactly (audio included); links are rebuilt both ways.
+- **Installable + one-tap record** (branch `feat/record-shortcut`): `manifest.webmanifest` (icons in `icons/`, standalone, theme `#0B0D10`) and a small `sw.js` (network-first for this folder's own files only; never touches Hugging Face/jsDelivr model files). Manifest `shortcuts` **Record note** (`index.html?record=draft`) and **Record for Whisper** (`index.html?record=queued`) show on a long-press of the installed icon and can be dragged onto the home screen. `?record` / `?record=1` / `#record` uses the current mode. On open the flag is removed from the URL (`history.replaceState`) so a reload doesn't record again; recording starts by itself only when `navigator.permissions` says the mic is `granted`, otherwise the orb gets a coral ring and a notice asks for one tap. A real resizable Android home-screen widget would need a native wrapper (TWA + `AppWidgetProvider`); not done.
 - `+ Demo` seed data and `Sync JSON` export of `brain_index.json` (metadata only, no audio).
 
 ### Not Yet Implemented
 - MiniLM embeddings: links still use token/entity Jaccard, not cosine similarity.
 - Google Drive OAuth sync: `Sync JSON` only downloads a file and marks records `synced`.
-- PWA packaging: no `manifest.json`, Service Worker or Vite bundle.
+- PWA packaging: manifest + service worker exist (see above), but no Vite bundle, no `share_target`, and Tailwind/fonts still load from CDNs (offline the page is unstyled).
 - Pinch-to-zoom on the graph.
 
 ---
