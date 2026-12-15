@@ -950,6 +950,14 @@
       const DAY_NAME_ONLY_RE = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Today|Tomorrow|Tonight|Isnin|Selasa|Rabu|Khamis|Jumaat|Sabtu|Ahad|Esok|Lusa)$/i;
 
       // Capitalised words after "in"/"from" that are not places.
+      const ORIGIN_LEAD_RE = /\b(?:am|'m|is|are|was|were|we're|they're|he's|she's|come|comes|came|originally|asal|saya|aku|kami|kita|dia|orang)\s*$/i;
+      // True when a place is only named as where someone comes from ("I am from Malaysia").
+      function originOnlyPlace(text, place) {
+        const esc = place.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const all = [...String(text).matchAll(new RegExp(`(\\S+\\s+)?(\\S+)\\s+${esc}\\b`, 'gi'))];
+        if (!all.length) return false;
+        return all.every((m) => /^(?:from|dari)$/i.test(m[2]) && ORIGIN_LEAD_RE.test(m[1] || ''));
+      }
       const NOT_PLACE_RE = /^(?:January|February|March|April|May|June|July|August|September|October|November|December|Januari|Februari|Mac|Mei|Jun|Julai|Ogos|Oktober|Disember|English|Malay|Bahasa|Melayu|Chinese|Mandarin|Tamil|Arabic|Q[1-4]|The|This|That|A|An|My|Our|Your|Their|His|Her|Total|Person|Charge|Progress|Advance|Fact|Case|General|Time|Order)$/;
 
       // Well-known places in Malaysia, matched in any case. Longer names first.
@@ -1076,7 +1084,9 @@
           const isDay = DAY_NAME_ONLY_RE.test(cand.split(/\s+/)[0]);
           // "in" also comes before months, languages and other non-places ("in January", "in English").
           const notPlace = NOT_PLACE_RE.test(cand.split(/\s+/)[0]);
-          if (!isContact && !isDay && !notPlace) {
+          // "I am from Malaysia", "saya dari Johor": where someone comes from, not a place to go.
+          const origin = /^(?:from|dari)\s/i.test(match[0]) && ORIGIN_LEAD_RE.test(raw.slice(Math.max(0, match.index - 24), match.index));
+          if (!isContact && !isDay && !notPlace && !origin) {
             places.push(cand);
           }
         }
@@ -1354,7 +1364,9 @@
         // Day shift
         let shiftedDay = Boolean(relMatch && relMatch[2].toLowerCase().startsWith('d'));
         if (txt.includes('tomorrow')) {
-          target.setDate(target.getDate() + 1);
+          // Said between midnight and 4 AM, "tomorrow" means the day that has just started
+          // (a note at 12:02 AM Wednesday about "tomorrow at 7 PM" means Wednesday 7 PM).
+          if (now.getHours() >= 4) target.setDate(target.getDate() + 1);
           shiftedDay = true;
         } else {
           const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -2144,6 +2156,34 @@
         }, 2500);
       }
 
+      // Opens the phone's date and time picker to correct when a note's event is.
+      function pickEventTime(id, current) {
+        const pad = (n) => String(n).padStart(2, '0');
+        const d = current && !isNaN(current.getTime()) ? current : new Date();
+        const input = document.createElement('input');
+        input.type = 'datetime-local';
+        input.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        input.style.cssText = 'position:fixed;left:50%;top:50%;opacity:0;width:1px;height:1px;';
+        document.body.appendChild(input);
+        const done = () => setTimeout(() => input.remove(), 500);
+        input.addEventListener('change', async () => {
+          const m = input.value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+          done();
+          if (!m) return;
+          const at = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+          const mem = await dbApi.get(id);
+          if (!mem || isNaN(at.getTime())) return;
+          mem.eventAt = at.getTime();
+          delete mem.reminderOff;
+          syncPhoneReminder(mem, { announce: true });
+          await dbApi.put(mem);
+          await refreshMemoriesFromDb();
+          showNotice(`Event set for ${at.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, 4000);
+        });
+        input.addEventListener('blur', done);
+        try { input.showPicker(); } catch (_) { input.focus(); input.click(); }
+      }
+
       function openActionToast(memory) {
         const ents = memory.entities || { places: [], times: [], contacts: [], keywords: [] };
         state.toastMemoryId = memory.id;
@@ -2278,6 +2318,12 @@
             <span>${effWarmth.toFixed(2)}</span>
           </div>
         `;
+        if (memory.geminiError && !/^gemini /.test(memory.transcribedBy || '')) {
+          const gErr = document.createElement('div');
+          gErr.className = 'text-[11px] font-mono text-ev-amber leading-snug break-words';
+          gErr.textContent = `Gemini didn't work: ${memory.geminiError}. The phone's model did this one.`;
+          card.__geminiErr = gErr;
+        }
         // ⋯ menu: Delete lives here, out of the way of the everyday action buttons.
         const menuBtn = document.createElement('button');
         menuBtn.type = 'button';
@@ -2311,6 +2357,7 @@
         header.appendChild(menuBtn);
         card.appendChild(menu);
         card.appendChild(header);
+        if (card.__geminiErr) card.appendChild(card.__geminiErr);
 
         // Transcript text (with a done checkbox in Today / Agenda)
         const body = document.createElement('p');
@@ -2340,7 +2387,19 @@
         const tagsRow = document.createElement('div');
         tagsRow.className = 'flex flex-wrap gap-1.5';
         (ents.places || []).forEach((p) => tagsRow.appendChild(makeTagPill(`📍 ${p}`, 'bg-ev-cyan/15 text-ev-cyan', () => openRecallDrawer(p, `Place: ${p}`))));
-        (ents.times || []).forEach((t) => tagsRow.appendChild(makeTagPill(`⏰ ${t}`, 'bg-ev-amber/15 text-ev-amber', () => openRecallDrawer(t, `Time: ${t}`))));
+        (ents.times || []).forEach((t, i) => {
+          if (i === 0) {
+            // The note's event: show the day it was read as, and tap to set the right day and time.
+            const when = memory.eventAt ? new Date(memory.eventAt) : parseNaturalTimeToDate(t, memory.createdAt || Date.now());
+            const whenText = when && !isNaN(when.getTime())
+              ? when.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+              : '';
+            const label = whenText && whenText.toLowerCase() !== t.toLowerCase() ? `⏰ ${t} · ${whenText} ✎` : `⏰ ${t} ✎`;
+            tagsRow.appendChild(makeTagPill(label, 'bg-ev-amber/15 text-ev-amber', () => pickEventTime(memory.id, when)));
+          } else {
+            tagsRow.appendChild(makeTagPill(`⏰ ${t}`, 'bg-ev-amber/15 text-ev-amber', () => openRecallDrawer(t, `Time: ${t}`)));
+          }
+        });
         if (memory.reminderFireAt && memory.reminderFireAt > Date.now()) {
           const fireText = new Date(memory.reminderFireAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
           tagsRow.appendChild(makeTagPill(`🔔 ${fireText}`, 'bg-ev-emerald/15 text-ev-emerald', async () => {
@@ -3744,8 +3803,8 @@
         const prompt = [
           'This is a short voice note from a person in Malaysia. They may speak Malay, English, or both mixed together.',
           '1. transcript: write exactly what is said, word for word, in the language each part was spoken. Do not translate, summarise or add anything. Leave out filler sounds like "uh" and "erm". Use normal punctuation and capitals.',
-          '2. places: every place, venue, building, area or city named, each as one full name with normal capitals (for example "Mid Valley", "Bangsar South", "KLCC", "Kedai Kopi Ah Seng"). Empty list if none.',
-          `3. event: if the note mentions something happening at a time or a reminder, the main one: a short title, its start as local date and time "YYYY-MM-DDTHH:MM", and its place if any. The note was recorded on ${weekday} ${localIso} (${zone}); work out words like "tomorrow", "esok", "Friday" or "in 10 minutes" from that. A time with no am/pm said is usually daytime (3 means 3 PM, 9 means 9 AM). If no time is mentioned, give an empty title and start.`,
+          '2. places: every place where something happens or that someone goes to: venues, buildings, schools, areas or cities, each as one full name with normal capitals (for example "Mid Valley", "Bangsar South", "KLCC", "SMK Sri Aman"). Leave out where a person is from ("I am from Malaysia"). Empty list if none.',
+          `3. event: if the note mentions something happening at a time or a reminder, the main one: a short title, its start as local date and time "YYYY-MM-DDTHH:MM", and its place if any. The note was recorded on ${weekday} ${localIso} (${zone}); work out words like "tomorrow", "esok", "Friday" or "in 10 minutes" from that. Between midnight and 4 AM, people say "tomorrow" for the day that has just started, so a note at 00:30 on Wednesday about "tomorrow at 7 PM" means Wednesday 19:00. A time with no am/pm said is usually daytime (3 means 3 PM, 9 means 9 AM). If no time is mentioned, give an empty title and start.`,
           '4. language: "ms", "en" or "mixed".',
           'If nothing is said, give an empty transcript.'
         ].join('\n');
@@ -3755,7 +3814,6 @@
             { inline_data: { mime_type: geminiAudioMime(mem), data: await blobToBase64(mem.audioBlob) } }
           ] }],
           generationConfig: {
-            temperature: 0,
             responseMimeType: 'application/json',
             responseSchema: {
               type: 'OBJECT',
@@ -3777,27 +3835,56 @@
         const models = [chosen, ...GEMINI_FALLBACK_MODELS.filter((m) => m !== chosen)];
         let res = null;
         let usedModel = chosen;
+        let detail = '';
+        const readDetail = async (r) => { try { return ((await r.json()).error || {}).message || ''; } catch (_) { return ''; } };
+        outer:
         for (const model of models) {
-          res = await geminiRequest(model, body, key);
           usedModel = model;
-          if (res.status !== 404) break; // 404: that model name isn't available, try the next one
+          for (let attempt = 0; attempt < 3; attempt++) {
+            res = await geminiRequest(model, body, key);
+            if (res.ok) break outer;
+            detail = await readDetail(res);
+            console.warn('[Gemini]', model, res.status, detail);
+            // Busy (500/503): wait and try the same model again.
+            if (res.status >= 500 && attempt < 1) { await new Promise((r) => setTimeout(r, 2500)); continue; }
+            // A format Gemini didn't take: try the other names for the same AAC audio.
+            if (res.status === 400 && /mime|audio|inline|unsupported/i.test(detail) && !/api key/i.test(detail)) {
+              const part = body.contents[0].parts[1].inline_data;
+              const next = { 'audio/m4a': 'audio/aac', 'audio/aac': 'audio/mp4' }[part.mime_type];
+              if (next) { part.mime_type = next; continue; }
+            }
+            // The answer layout wasn't accepted: ask for the same JSON in words instead.
+            if (res.status === 400 && /schema|response_?mime|generation_?config/i.test(detail) && body.generationConfig.responseSchema) {
+              delete body.generationConfig.responseSchema;
+              continue;
+            }
+            break;
+          }
+          // Missing model (404), this model's free limit (429) or busy (5xx): try the next model.
+          if (![404, 429].includes(res.status) && res.status < 500) break;
         }
         if (!res.ok) {
-          let detail = '';
-          try { detail = ((await res.json()).error || {}).message || ''; } catch (_) {}
-          console.warn('[Gemini]', res.status, detail);
-          if (res.status === 429) throw geminiError('Gemini\'s free limit is used up for now', true);
+          const why = detail ? `: ${detail.slice(0, 140)}` : '';
+          if (res.status === 429) throw geminiError(`Gemini's free limit is used up for now (429)${why}`, true);
           if (res.status === 400 && /api key/i.test(detail)) throw geminiError('Gemini didn\'t accept the key', true);
-          if (res.status === 401 || res.status === 403) throw geminiError('Gemini didn\'t accept the key', true);
+          if (res.status === 401 || res.status === 403) throw geminiError(`Gemini didn't accept the key (${res.status})${why}`, true);
           if (res.status === 404) throw geminiError('No Gemini model found by that name', true);
-          throw geminiError(`Gemini error ${res.status}`);
+          throw geminiError(`Gemini error ${res.status}${why}`);
         }
         const data = await res.json();
         const cand = (data.candidates || [])[0];
         const raw = cand && cand.content && (cand.content.parts || []).map((p) => p.text || '').join('');
-        if (!raw) throw geminiError('Gemini gave no answer');
+        if (!raw) {
+          const why = (cand && cand.finishReason) || (data.promptFeedback && data.promptFeedback.blockReason) || 'empty';
+          throw geminiError(`Gemini gave no text (${why})`);
+        }
         let out;
-        try { out = JSON.parse(raw); } catch (_) { throw geminiError('Gemini\'s answer couldn\'t be read'); }
+        try {
+          out = JSON.parse(raw.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, ''));
+        } catch (_) {
+          // Not JSON after all: keep the words as the transcript.
+          out = { transcript: raw, places: [], event: null, language: '' };
+        }
         return {
           model: usedModel,
           transcript: String(out.transcript || '').replace(/\s+/g, ' ').trim(),
@@ -3822,10 +3909,11 @@
         mem.transcript = g.transcript;
         mem.transcriptionTier = 'upgraded';
         mem.transcribedBy = `gemini ${g.model}${g.language ? ` ${g.language}` : ''}`;
+        delete mem.geminiError;
         delete mem.noSpeech;
         const ents = extractEntities(g.transcript);
         // Gemini's places first; drop a phrase-parser place that is only part of one ("Valley").
-        const gp = dedupeClean(g.places);
+        const gp = dedupeClean(g.places.filter((p) => !originOnlyPlace(g.transcript, p)));
         ents.places = dedupeClean([...gp, ...ents.places.filter((p) => !gp.some((q) => q.toLowerCase().includes(p.toLowerCase())))]);
         const ev = g.event || {};
         const at = parseLocalIsoMinute(ev.start);
@@ -3921,7 +4009,21 @@
             const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel())}`, {
               headers: { 'x-goog-api-key': geminiKey() }
             });
-            if (r.ok) status.textContent = `Key works, and ${geminiModel()} is available.`;
+            if (r.ok) {
+              // Also make one tiny request, which shows a used-up or zero free limit (429) now
+              // rather than on the first note.
+              status.textContent = `Key works and ${geminiModel()} is there. Trying a short request…`;
+              const g = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel())}:generateContent`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey() },
+                body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Reply with the word OK.' }] }] })
+              });
+              let gd = '';
+              if (!g.ok) { try { gd = ((await g.json()).error || {}).message || ''; } catch (_) {} }
+              status.textContent = g.ok
+                ? `Key works, and ${geminiModel()} answered. New notes will use it.`
+                : `The key works, but ${geminiModel()} refused a request (error ${g.status}${gd ? `: ${gd.slice(0, 160)}` : ''}).`;
+            }
             else if (r.status === 404) status.textContent = `The key works, but there's no model called ${geminiModel()}. Try ${GEMINI_FALLBACK_MODELS.join(' or ')}.`;
             else if (r.status === 400 || r.status === 401 || r.status === 403) status.textContent = 'Google didn\'t accept this key. Copy it again from AI Studio.';
             else status.textContent = `Google answered with error ${r.status}.`;
@@ -3978,6 +4080,7 @@
 
         state.whisperBusy = true;
         let geminiOffForBatch = false;
+        let geminiFailNote = '';
         let done = 0;
         let empty = 0;
         let timedOut = 0;
@@ -4001,11 +4104,15 @@
               } catch (err) {
                 console.warn('[Gemini]', err);
                 if (err.stopBatch) geminiOffForBatch = true;
-                showNotice(`${err.userMessage || 'Gemini couldn\'t transcribe this note'}. Using the phone's model instead.`, 6000);
+                geminiFailNote = (err.userMessage || String(err.message || err) || 'Gemini failed').slice(0, 220);
+                mem.geminiError = geminiFailNote;
+                try { await dbApi.put(mem); } catch (_) {}
               }
             }
             setWhisperButtonLabel(`Whisper ${done + 1}/${withAudio.length}`);
-            showNotice(`Transcribing ${done + 1} of ${withAudio.length} on this device…`, 60000);
+            showNotice(geminiFailNote
+              ? `Gemini didn't work (${geminiFailNote}). Transcribing ${done + 1} of ${withAudio.length} on this phone instead…`
+              : `Transcribing ${done + 1} of ${withAudio.length} on this device…`, 60000);
             const prepared = await prepareWhisperAudio(mem);
             if (prepared.error) throw prepared.error;
 
@@ -4249,6 +4356,7 @@
           if (r.eventTitle) mem.eventTitle = r.eventTitle;
           if (r.reminderOff) mem.reminderOff = true;
           if (r.transcribedBy) mem.transcribedBy = r.transcribedBy;
+          if (!queued) rereadEntities(mem); // old builds' tags (#mid #valley) get today's reading
           syncPhoneReminder(mem);
           added.push(mem);
         }
@@ -4855,7 +4963,28 @@
       // When the place and time reading improves, read existing notes again once, so a note like
       // "meeting in Mid Valley at 3 p.m." gets its place, and (in the Android app) its reminder.
       // A place or time typed in Verify / Edit stays: only the extracted ones are refreshed.
-      const ENTITY_VERSION = 2;
+      const ENTITY_VERSION = 3;
+      // Reads places, times and topics again with the current rules, keeping a place or time that
+      // was typed in by hand (one the new reading doesn't already cover).
+      function rereadEntities(mem) {
+        const text = mem.transcript;
+        if (!text || text === QUEUED_PLACEHOLDER || text === NO_SPEECH_PLACEHOLDER) return false;
+        const fresh = extractEntities(text);
+        const old = mem.entities || {};
+        const merge = (a, b) => dedupeClean([...(a || []), ...(b || [])]);
+        const oldExtracted = extractEntitiesVersion1Keys(old, fresh);
+        // Drop old places that the current rules reject outright ("Malaysia" in "I am from Malaysia",
+        // "Mid" and "Valley" as separate words).
+        const keepPlaces = oldExtracted.places.filter((p) => !originOnlyPlace(text, p) &&
+          !fresh.places.some((q) => q.toLowerCase().includes(p.toLowerCase())));
+        mem.entities = {
+          places: merge(fresh.places, keepPlaces),
+          times: merge(fresh.times, oldExtracted.times),
+          contacts: merge(fresh.contacts, old.contacts),
+          keywords: fresh.keywords
+        };
+        return true;
+      }
       async function refreshEntitiesOnce() {
         let done = 0;
         try { done = Number(localStorage.getItem('echovault_entity_version') || 0); } catch (_) {}
@@ -4863,19 +4992,12 @@
         const all = await dbApi.getAll();
         let changed = 0;
         for (const mem of all) {
-          const text = mem.transcript;
-          if (!text || text === QUEUED_PLACEHOLDER || text === NO_SPEECH_PLACEHOLDER) continue;
-          const fresh = extractEntities(text);
-          const old = mem.entities || {};
-          // Keep anything the old reading had that the new one doesn't, e.g. an edited place.
-          const merge = (a, b) => dedupeClean([...(a || []), ...(b || [])]);
-          const oldExtracted = extractEntitiesVersion1Keys(old, fresh);
-          mem.entities = {
-            places: merge(fresh.places, oldExtracted.places),
-            times: merge(fresh.times, oldExtracted.times),
-            contacts: merge(fresh.contacts, old.contacts),
-            keywords: fresh.keywords
-          };
+          // Gemini's places came from the audio itself; keep them and only re-read the rest.
+          const geminiPlaces = /^gemini /.test(mem.transcribedBy || '') ? ((mem.entities || {}).places || []) : [];
+          if (!rereadEntities(mem)) continue;
+          if (geminiPlaces.length) {
+            mem.entities.places = dedupeClean([...geminiPlaces.filter((p) => !originOnlyPlace(mem.transcript, p)), ...mem.entities.places]);
+          }
           syncPhoneReminder(mem);
           await dbApi.put(mem);
           changed++;
