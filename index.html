@@ -213,6 +213,17 @@
           <option value="euqifar/malaysian-whisper-small-onnx">Malaysian small (Mesolitica)</option>
         </select>
 
+        <!-- Gemini (online transcription with the user's own key). Whisper stays as the offline backup. -->
+        <button
+          id="geminiBtn"
+          type="button"
+          title="Transcribe with Gemini when online, using your own free Gemini API key. The phone's Whisper model is the backup."
+          class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-muted hover:text-ev-text transition"
+        >
+          <span id="geminiBtnDot" class="w-1.5 h-1.5 rounded-full bg-ev-muted"></span>
+          <span id="geminiBtnLabel">Gemini: off</span>
+        </button>
+
         <!-- Malaysian model precision: shown only when that model is picked -->
         <select
           id="malayPrecisionSelect"
@@ -1420,9 +1431,10 @@
       // Saved on the note as reminderAt (the event) and reminderFireAt (the notification).
       const REMINDER_LEAD_MS = 15 * 60000;
       function reminderTimesFor(mem) {
-        const t = ((mem.entities && mem.entities.times) || [])[0];
-        if (!t) return null;
-        const at = parseNaturalTimeToDate(t, mem.createdAt || Date.now());
+        const t = ((mem.entities && mem.entities.times) || [])[0] || '';
+        if (!t && !mem.eventAt) return null;
+        // Gemini's reading of the event ("2026-12-16T15:00") beats the phrase parser when present.
+        const at = mem.eventAt ? new Date(mem.eventAt) : parseNaturalTimeToDate(t, mem.createdAt || Date.now());
         if (!at || isNaN(at.getTime())) return null;
         const now = Date.now();
         if (at.getTime() <= now + 30000) return null;
@@ -2132,6 +2144,7 @@
         }
         if (editedTime && !mem.entities.times.includes(editedTime)) {
           mem.entities.times = [editedTime, ...mem.entities.times];
+          delete mem.eventAt; // the typed time wins over Gemini's reading
         }
         syncPhoneReminder(mem, { announce: true });
         await dbApi.put(mem);
@@ -3614,6 +3627,270 @@
         }
       });
 
+      /* ---------------- Gemini (online transcription, user's own key) ----------------
+       * The key is typed by the user and kept in this app's storage on this device only. Audio is
+       * sent to Google's Gemini API; on the free tier Google may use it to improve its products.
+       * One request returns the transcript, the places named, and the main event with a date, so
+       * "meeting in Mid Valley tomorrow at 3 p.m." gives a Mid Valley place and a 3 PM reminder.
+       */
+      const GEMINI_KEY_KEY = 'echovault_gemini_key';
+      const GEMINI_ON_KEY = 'echovault_gemini_on';
+      const GEMINI_MODEL_KEY = 'echovault_gemini_model';
+      const GEMINI_DEFAULT_MODEL = 'gemini-3.5-flash';
+      // Tried in order after the chosen model if Google says that model doesn't exist.
+      const GEMINI_FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-3.1-flash-lite'];
+      const GEMINI_MAX_AUDIO_BYTES = 14 * 1024 * 1024; // 20 MB request limit, after base64
+      const lsGet = (k) => { try { return localStorage.getItem(k) || ''; } catch (_) { return ''; } };
+      const lsSet = (k, v) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (_) {} };
+
+      function geminiKey() { return lsGet(GEMINI_KEY_KEY).trim(); }
+      function geminiModel() { return lsGet(GEMINI_MODEL_KEY).trim() || GEMINI_DEFAULT_MODEL; }
+      function geminiOn() { return lsGet(GEMINI_ON_KEY) !== 'off'; }
+      function geminiUsable() { return !!geminiKey() && geminiOn() && navigator.onLine !== false; }
+
+      function geminiAudioMime(mem) {
+        const t = String((mem.audioBlob && mem.audioBlob.type) || mem.audioMimeType || '').toLowerCase();
+        if (/mp4|m4a|aac/.test(t)) return 'audio/m4a';
+        if (/webm/.test(t)) return 'audio/webm';
+        if (/ogg|opus/.test(t)) return 'audio/ogg';
+        if (/wav/.test(t)) return 'audio/wav';
+        if (/mpeg|mp3/.test(t)) return 'audio/mp3';
+        return 'audio/m4a';
+      }
+
+      function blobToBase64(blob) {
+        return new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result).split(',')[1] || '');
+          r.onerror = () => reject(r.error);
+          r.readAsDataURL(blob);
+        });
+      }
+
+      function geminiError(userMessage, stopBatch = false) {
+        const e = new Error(userMessage);
+        e.userMessage = userMessage;
+        e.stopBatch = stopBatch;
+        return e;
+      }
+
+      async function geminiRequest(model, body, key) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 120000);
+        try {
+          return await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+            body: JSON.stringify(body),
+            signal: ctrl.signal
+          });
+        } catch (err) {
+          throw geminiError(err && err.name === 'AbortError' ? 'Gemini took too long' : 'No connection to Gemini');
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      async function geminiTranscribe(mem) {
+        const key = geminiKey();
+        if (!key) throw geminiError('No Gemini key', true);
+        if (!mem.audioBlob) throw geminiError('This note has no audio');
+        if (mem.audioBlob.size > GEMINI_MAX_AUDIO_BYTES) throw geminiError('This recording is too long for one Gemini request');
+        const recorded = new Date(mem.createdAt || Date.now());
+        const pad = (n) => String(n).padStart(2, '0');
+        const localIso = `${recorded.getFullYear()}-${pad(recorded.getMonth() + 1)}-${pad(recorded.getDate())}T${pad(recorded.getHours())}:${pad(recorded.getMinutes())}`;
+        const zone = (Intl.DateTimeFormat().resolvedOptions().timeZone) || 'local time';
+        const weekday = recorded.toLocaleDateString('en-GB', { weekday: 'long' });
+        const prompt = [
+          'This is a short voice note from a person in Malaysia. They may speak Malay, English, or both mixed together.',
+          '1. transcript: write exactly what is said, word for word, in the language each part was spoken. Do not translate, summarise or add anything. Leave out filler sounds like "uh" and "erm". Use normal punctuation and capitals.',
+          '2. places: every place, venue, building, area or city named, each as one full name with normal capitals (for example "Mid Valley", "Bangsar South", "KLCC", "Kedai Kopi Ah Seng"). Empty list if none.',
+          `3. event: if the note mentions something happening at a time or a reminder, the main one: a short title, its start as local date and time "YYYY-MM-DDTHH:MM", and its place if any. The note was recorded on ${weekday} ${localIso} (${zone}); work out words like "tomorrow", "esok", "Friday" or "in 10 minutes" from that. A time with no am/pm said is usually daytime (3 means 3 PM, 9 means 9 AM). If no time is mentioned, give an empty title and start.`,
+          '4. language: "ms", "en" or "mixed".',
+          'If nothing is said, give an empty transcript.'
+        ].join('\n');
+        const body = {
+          contents: [{ role: 'user', parts: [
+            { text: prompt },
+            { inline_data: { mime_type: geminiAudioMime(mem), data: await blobToBase64(mem.audioBlob) } }
+          ] }],
+          generationConfig: {
+            temperature: 0,
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: 'OBJECT',
+              properties: {
+                transcript: { type: 'STRING' },
+                language: { type: 'STRING' },
+                places: { type: 'ARRAY', items: { type: 'STRING' } },
+                event: {
+                  type: 'OBJECT',
+                  properties: { title: { type: 'STRING' }, start: { type: 'STRING' }, place: { type: 'STRING' } },
+                  required: ['title', 'start']
+                }
+              },
+              required: ['transcript', 'places', 'event', 'language']
+            }
+          }
+        };
+        const chosen = geminiModel();
+        const models = [chosen, ...GEMINI_FALLBACK_MODELS.filter((m) => m !== chosen)];
+        let res = null;
+        let usedModel = chosen;
+        for (const model of models) {
+          res = await geminiRequest(model, body, key);
+          usedModel = model;
+          if (res.status !== 404) break; // 404: that model name isn't available, try the next one
+        }
+        if (!res.ok) {
+          let detail = '';
+          try { detail = ((await res.json()).error || {}).message || ''; } catch (_) {}
+          console.warn('[Gemini]', res.status, detail);
+          if (res.status === 429) throw geminiError('Gemini\'s free limit is used up for now', true);
+          if (res.status === 400 && /api key/i.test(detail)) throw geminiError('Gemini didn\'t accept the key', true);
+          if (res.status === 401 || res.status === 403) throw geminiError('Gemini didn\'t accept the key', true);
+          if (res.status === 404) throw geminiError('No Gemini model found by that name', true);
+          throw geminiError(`Gemini error ${res.status}`);
+        }
+        const data = await res.json();
+        const cand = (data.candidates || [])[0];
+        const raw = cand && cand.content && (cand.content.parts || []).map((p) => p.text || '').join('');
+        if (!raw) throw geminiError('Gemini gave no answer');
+        let out;
+        try { out = JSON.parse(raw); } catch (_) { throw geminiError('Gemini\'s answer couldn\'t be read'); }
+        return {
+          model: usedModel,
+          transcript: String(out.transcript || '').replace(/\s+/g, ' ').trim(),
+          language: String(out.language || ''),
+          places: Array.isArray(out.places) ? out.places.map((x) => String(x).trim()).filter(Boolean).slice(0, 6) : [],
+          event: out.event && typeof out.event === 'object' ? out.event : null
+        };
+      }
+
+      // "2026-12-16T15:00" as a local time, or null.
+      function parseLocalIsoMinute(str) {
+        const m = String(str || '').match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+        if (!m) return null;
+        const d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], 0, 0);
+        return isNaN(d.getTime()) ? null : d;
+      }
+
+      async function applyGeminiResult(mem, g) {
+        if (mem.transcriptionTier !== 'queued' && mem.transcript && !mem.draftTranscript) {
+          mem.draftTranscript = mem.transcript;
+        }
+        mem.transcript = g.transcript;
+        mem.transcriptionTier = 'upgraded';
+        mem.transcribedBy = `gemini ${g.model}${g.language ? ` ${g.language}` : ''}`;
+        delete mem.noSpeech;
+        const ents = extractEntities(g.transcript);
+        // Gemini's places first; drop a phrase-parser place that is only part of one ("Valley").
+        const gp = dedupeClean(g.places);
+        ents.places = dedupeClean([...gp, ...ents.places.filter((p) => !gp.some((q) => q.toLowerCase().includes(p.toLowerCase())))]);
+        const ev = g.event || {};
+        const at = parseLocalIsoMinute(ev.start);
+        delete mem.eventAt;
+        delete mem.eventTitle;
+        if (at) {
+          mem.eventAt = at.getTime();
+          if (ev.title) mem.eventTitle = String(ev.title).slice(0, 120);
+          if (!ents.times.length) {
+            ents.times = [at.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })];
+          }
+          if (ev.place && !ents.places.some((p) => p.toLowerCase() === String(ev.place).toLowerCase())) ents.places.push(String(ev.place).trim());
+        }
+        mem.entities = ents;
+        syncPhoneReminder(mem, { announce: true });
+        await dbApi.put(mem);
+      }
+
+      function syncGeminiButton() {
+        const btn = document.getElementById('geminiBtn');
+        if (!btn) return;
+        const label = document.getElementById('geminiBtnLabel');
+        const dot = document.getElementById('geminiBtnDot');
+        const on = !!geminiKey() && geminiOn();
+        label.textContent = on ? 'Gemini: on' : 'Gemini: off';
+        dot.className = `w-1.5 h-1.5 rounded-full ${on ? 'bg-ev-emerald' : 'bg-ev-muted'}`;
+      }
+
+      function openGeminiSettings() {
+        const old = document.getElementById('geminiSettings');
+        if (old) old.remove();
+        const wrap = document.createElement('div');
+        wrap.id = 'geminiSettings';
+        wrap.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
+        const hasKey = !!geminiKey();
+        wrap.innerHTML = `
+          <div class="w-full max-w-md rounded-2xl bg-ev-surface border border-ev-border p-4 space-y-3 select-text">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-semibold text-ev-text">Transcribe with Gemini</h2>
+              <button type="button" data-act="close" class="text-ev-muted hover:text-ev-text text-lg leading-none">×</button>
+            </div>
+            <p class="text-xs text-ev-muted leading-relaxed">With a Gemini API key, notes are transcribed by Google's Gemini when you're online, and it also picks out places and the event time for the reminder. With no signal, no key, or once the free daily limit is used, the phone's Whisper model does it instead. Audio goes to Google; on the free tier Google may use it to improve its products.</p>
+            <p class="text-xs text-ev-muted">Get a free key at <a href="https://aistudio.google.com/apikey" class="text-ev-cyan underline">aistudio.google.com/apikey</a>. It stays on this phone only.</p>
+            <label class="block text-xs text-ev-muted">API key
+              <input data-f="key" type="password" autocomplete="off" spellcheck="false" placeholder="${hasKey ? 'Saved. Paste a new one to replace it' : 'Paste your key here'}"
+                class="mt-1 w-full px-3 py-2 rounded-lg bg-ev-bg border border-ev-border text-ev-text text-sm focus:outline-none focus:border-ev-cyan/60" />
+            </label>
+            <label class="block text-xs text-ev-muted">Model
+              <input data-f="model" type="text" autocomplete="off" spellcheck="false" value="${escapeHtml(geminiModel())}"
+                class="mt-1 w-full px-3 py-2 rounded-lg bg-ev-bg border border-ev-border text-ev-text text-sm font-mono focus:outline-none focus:border-ev-cyan/60" />
+            </label>
+            <label class="flex items-center gap-2 text-xs text-ev-text">
+              <input data-f="on" type="checkbox" ${geminiOn() ? 'checked' : ''} /> Use Gemini when online
+            </label>
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button type="button" data-act="save" class="px-3 py-2 rounded-lg text-xs font-semibold bg-ev-cyan/20 text-ev-cyan border border-ev-cyan/30">Save</button>
+              <button type="button" data-act="test" class="px-3 py-2 rounded-lg text-xs font-medium bg-ev-bg text-ev-text border border-ev-border">Save and test</button>
+              ${hasKey ? '<button type="button" data-act="remove" class="ml-auto px-3 py-2 rounded-lg text-xs font-medium text-ev-coral border border-ev-coral/30">Remove key</button>' : ''}
+            </div>
+            <p data-f="status" class="text-xs text-ev-muted min-h-[1rem]"></p>
+          </div>`;
+        document.body.appendChild(wrap);
+        const $ = (sel) => wrap.querySelector(sel);
+        const close = () => { wrap.remove(); syncGeminiButton(); };
+        const save = () => {
+          const k = $('[data-f="key"]').value.trim();
+          if (k) lsSet(GEMINI_KEY_KEY, k);
+          const m = $('[data-f="model"]').value.trim();
+          lsSet(GEMINI_MODEL_KEY, m && m !== GEMINI_DEFAULT_MODEL ? m : '');
+          lsSet(GEMINI_ON_KEY, $('[data-f="on"]').checked ? '' : 'off');
+          syncGeminiButton();
+        };
+        wrap.addEventListener('click', async (e) => {
+          if (e.target === wrap) return close();
+          const act = e.target.closest('[data-act]') && e.target.closest('[data-act]').dataset.act;
+          if (!act) return;
+          if (act === 'close') return close();
+          if (act === 'remove') {
+            lsSet(GEMINI_KEY_KEY, '');
+            showNotice('Gemini key removed from this phone.', 3000);
+            return close();
+          }
+          save();
+          if (act === 'save') {
+            showNotice(geminiKey() ? (geminiOn() ? 'Gemini is on.' : 'Gemini key saved, but switched off.') : 'No key saved.', 3000);
+            return close();
+          }
+          // Test: list the model, which checks the key and the model name without sending audio.
+          const status = $('[data-f="status"]');
+          if (!geminiKey()) { status.textContent = 'Paste a key first.'; return; }
+          status.textContent = 'Checking…';
+          try {
+            const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel())}`, {
+              headers: { 'x-goog-api-key': geminiKey() }
+            });
+            if (r.ok) status.textContent = `Key works, and ${geminiModel()} is available.`;
+            else if (r.status === 404) status.textContent = `The key works, but there's no model called ${geminiModel()}. Try ${GEMINI_FALLBACK_MODELS.join(' or ')}.`;
+            else if (r.status === 400 || r.status === 401 || r.status === 403) status.textContent = 'Google didn\'t accept this key. Copy it again from AI Studio.';
+            else status.textContent = `Google answered with error ${r.status}.`;
+          } catch (_) {
+            status.textContent = 'No connection to Google right now.';
+          }
+        });
+      }
+
       async function applyWhisperTranscript(mem, text) {
         if (mem.transcriptionTier !== 'queued' && mem.transcript && !mem.draftTranscript) {
           mem.draftTranscript = mem.transcript; // keep the live draft for reference
@@ -3660,6 +3937,7 @@
         if (!withAudio.length) return showNotice('No recorded audio to transcribe.');
 
         state.whisperBusy = true;
+        let geminiOffForBatch = false;
         let done = 0;
         let empty = 0;
         let timedOut = 0;
@@ -3668,6 +3946,24 @@
         try {
           for (let i = 0; i < withAudio.length; i++) {
             const mem = withAudio[i];
+            // Online with a Gemini key: Gemini first. Any failure (no signal, daily limit, a note
+            // too big) falls back to the phone's Whisper model for this note.
+            if (geminiUsable() && !geminiOffForBatch) {
+              setWhisperButtonLabel(`Gemini ${done + 1}/${withAudio.length}`);
+              showNotice(`Transcribing ${done + 1} of ${withAudio.length} with Gemini…`, 60000);
+              try {
+                const g = await geminiTranscribe(mem);
+                if (g.transcript) { await applyGeminiResult(mem, g); }
+                else { empty++; await markNoSpeech(mem); }
+                done++;
+                updateQueuedCountBadge();
+                continue;
+              } catch (err) {
+                console.warn('[Gemini]', err);
+                if (err.stopBatch) geminiOffForBatch = true;
+                showNotice(`${err.userMessage || 'Gemini couldn\'t transcribe this note'}. Using the phone's model instead.`, 6000);
+              }
+            }
             setWhisperButtonLabel(`Whisper ${done + 1}/${withAudio.length}`);
             showNotice(`Transcribing ${done + 1} of ${withAudio.length} on this device…`, 60000);
             const prepared = await prepareWhisperAudio(mem);
@@ -3956,6 +4252,9 @@
         try { localStorage.setItem(WHISPER_MODEL_KEY, state.whisperModel); } catch (_) {}
         showNotice(`Whisper model: ${state.whisperModel.split('/').pop()} (downloads on first use).`);
       });
+
+      document.getElementById('geminiBtn').addEventListener('click', openGeminiSettings);
+      syncGeminiButton();
 
       state.speechLang = loadSpeechLang();
       el.speechLangSelect.value = state.speechLang;

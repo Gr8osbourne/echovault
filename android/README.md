@@ -17,9 +17,13 @@ One app that is EchoVault itself, plus a home-screen widget that records a note 
   into the app's private `files/inbox/`. When EchoVault is open or next opens, `pullNativeInbox()` adds each new
   recording as a note and runs Whisper on it. No import step.
 
-Version: `android/VERSION` (shown next to the title as v0.3). Bump it for each test build.
+Version: `android/VERSION` (shown next to the title, e.g. v0.4). Bump it for each test build.
 
 Build: GitHub Actions (`.github/workflows/android-recorder.yml`) builds on every push to `feat/android-record-widget`
 into its own pre-release `echovault-app-v<VERSION>` (`EchoVault-v<VERSION>.apk`), and also refreshes `recorder-test`
 (`releases/download/recorder-test/EchoVaultRecorder.apk`, always the newest).
 Locally: `gradle -p android assembleDebug` with an Android SDK.
+
+## Gemini transcription (v0.4)
+
+Tap **Gemini** in the header, paste a Gemini API key from https://aistudio.google.com/apikey and Save. The key is kept in the app's own storage on the phone only, never in the repo. When online, widget and queued notes are sent to Gemini (`gemini-3.5-flash` by default, `gemini-3.1-flash-lite` if that name isn't available), which returns the transcript, the places named and the main event's date and time (used for the phone reminder). With no signal, no key, the free daily limit used up, or a recording over about 14 MB, the on-device Whisper model (Mesolitica or regular) transcribes instead. On the free tier Google may use what is sent to improve its products.
