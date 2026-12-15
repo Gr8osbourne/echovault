@@ -28,7 +28,7 @@
         android:fontFamily="sans-serif-medium"
         android:gravity="center"
         android:maxLines="1"
-        android:textColor="@color/w_on_error"
+        android:textColor="@color/w_on_brand"
         android:textSize="13sp"
         android:visibility="gone" />
 
