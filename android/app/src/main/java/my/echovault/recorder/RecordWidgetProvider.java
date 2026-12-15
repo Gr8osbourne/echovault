@@ -55,7 +55,8 @@ public class RecordWidgetProvider extends AppWidgetProvider {
             tap = PendingIntent.getForegroundService(context, 22,
                     RecorderService.intent(context, RecorderService.ACTION_STOP),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            v.setImageViewResource(R.id.widget_icon, R.drawable.w_ic_stop);
+            // The timer digits sit inside the red circle in the mic's place (v0.19), so nothing moves.
+            v.setImageViewResource(R.id.widget_icon, R.drawable.w_blank);
             v.setViewVisibility(R.id.widget_label, View.GONE);
             v.setChronometer(R.id.widget_timer, RecorderService.startedElapsed(), null, true);
             v.setViewVisibility(R.id.widget_timer, View.VISIBLE);
