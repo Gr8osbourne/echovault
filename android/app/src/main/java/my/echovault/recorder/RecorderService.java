@@ -143,16 +143,18 @@ public class RecorderService extends Service {
         outputFile = new File(dir, name);
         partialFile = new File(dir, "." + name + ".partial");
         try {
-            recorder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? new MediaRecorder(this) : new MediaRecorder();
-            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-            recorder.setAudioChannels(1);
-            recorder.setAudioSamplingRate(44100);
-            recorder.setAudioEncodingBitRate(64000);
-            recorder.setOutputFile(partialFile.getAbsolutePath());
-            recorder.prepare();
-            recorder.start();
+            // Voice-call input first: it adds the automatic gain and noise suppression that Chrome
+            // uses for EchoVault's own recordings, so quiet or distant words stay loud enough for
+            // Whisper. Plain microphone input if the phone refuses it.
+            try {
+                startRecorder(MediaRecorder.AudioSource.VOICE_COMMUNICATION);
+            } catch (Exception first) {
+                Log.w(TAG, "Voice-call input refused, using the plain microphone", first);
+                releaseRecorder();
+                //noinspection ResultOfMethodCallIgnored
+                partialFile.delete();
+                startRecorder(MediaRecorder.AudioSource.MIC);
+            }
         } catch (Exception e) {
             Log.e(TAG, "Couldn't start recording", e);
             releaseRecorder();
@@ -166,6 +168,19 @@ public class RecorderService extends Service {
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) nm.notify(NOTIFY_RECORDING, buildRecordingNotification());
         return true;
+    }
+
+    private void startRecorder(int source) throws Exception {
+        recorder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? new MediaRecorder(this) : new MediaRecorder();
+        recorder.setAudioSource(source);
+        recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+        recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+        recorder.setAudioChannels(1);
+        recorder.setAudioSamplingRate(44100);
+        recorder.setAudioEncodingBitRate(96000);
+        recorder.setOutputFile(partialFile.getAbsolutePath());
+        recorder.prepare();
+        recorder.start();
     }
 
     private void stopRecordingAndSave() {

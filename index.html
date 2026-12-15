@@ -3042,6 +3042,58 @@
           return Math.max(48, Math.min(440, Math.ceil(secs * perSec) + 32));
         }
 
+        // 20 ms frame loudness of 16 kHz audio.
+        function frameRms(audio) {
+          const frame = 320;
+          const n = Math.ceil(audio.length / frame);
+          const rms = new Float32Array(n);
+          for (let f = 0; f < n; f++) {
+            const a = f * frame, b = Math.min(audio.length, a + frame);
+            let sum = 0;
+            for (let i = a; i < b; i++) sum += audio[i] * audio[i];
+            rms[f] = Math.sqrt(sum / Math.max(1, b - a));
+          }
+          return rms;
+        }
+
+        // Seconds of a piece that are clearly louder than its quietest parts (rough speech time).
+        function voicedSeconds(audio) {
+          const rms = frameRms(audio);
+          if (!rms.length) return 0;
+          const sorted = Array.from(rms).sort((x, y) => x - y);
+          const noise = sorted[Math.floor(sorted.length * 0.1)];
+          const loud = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))];
+          const line = Math.max(0.004, Math.min(noise * 3, loud * 0.15));
+          let n = 0;
+          for (let i = 0; i < rms.length; i++) if (rms[i] >= line) n++;
+          return n * 0.02;
+        }
+
+        // Cut audio into pieces of at most 24 s, each cut in the quietest 300 ms between 12 and
+        // 24 s into the piece, so no word is split. Audio of 28 s or less stays whole.
+        function splitAtPauses(audio) {
+          const SR = 16000, MAX = 24 * SR, MIN = 12 * SR, WHOLE = 28 * SR;
+          if (audio.length <= WHOLE) return [audio];
+          const rms = frameRms(audio);
+          const win = 15; // 15 frames = 300 ms
+          const pieces = [];
+          let pos = 0;
+          while (audio.length - pos > WHOLE) {
+            const f0 = Math.floor((pos + MIN) / 320), f1 = Math.floor((pos + MAX) / 320) - win;
+            let best = f1, bestSum = Infinity, sum = 0;
+            for (let f = f0; f < f0 + win; f++) sum += rms[f] || 0;
+            for (let f = f0; f <= f1; f++) {
+              if (sum < bestSum) { bestSum = sum; best = f; }
+              sum += (rms[f + win] || 0) - (rms[f] || 0);
+            }
+            const cut = Math.min(audio.length, (best + Math.floor(win / 2)) * 320);
+            pieces.push(audio.subarray(pos, cut));
+            pos = cut;
+          }
+          pieces.push(audio.subarray(pos));
+          return pieces;
+        }
+
         // Transformers.js has no Whisper language detection: with no language it silently uses
         // English, so Malay speech came out translated to English. 'detect' does it here instead:
         // one decoder step on the first 30 s, then compare the model's score for Malay and English.
@@ -3119,39 +3171,60 @@
               if (!language) language = 'malay';
               self.postMessage({ type: 'detected', id: data.id, language });
             }
-            const opts = {
-              task: 'transcribe',
-              chunk_length_s: 30,
-              stride_length_s: 5,
-              max_new_tokens: maxNewTokensFor(data.audio.length),
-              // Block the same 6-token run from repeating ("terima kasih terima kasih ...").
-              // Long enough that ordinary speech, Malay reduplication included, is untouched.
-              no_repeat_ngram_size: 6
-            };
-            const run = async (lang, precise = false) => {
-              const o2 = precise
-                ? { ...opts, task: 'transcribeprecise', return_timestamps: true,
-                    max_new_tokens: maxNewTokensFor(data.audio.length, true) }
-                : opts;
-              const out = await asr(data.audio, { ...o2, language: lang });
-              const t = (Array.isArray(out) ? out.map((o) => o.text).join(' ') : out.text) || '';
+            // Long notes are cut at pauses into pieces of 24 s or less, and each piece gets its own
+            // model run. The pipeline's own 30 s chunking merged overlapping windows by matching
+            // tokens and could drop whole phrases; a piece cut in a pause has nothing to merge.
+            const pieces = splitAtPauses(data.audio);
+            const runPiece = async (piece, lang, mode) => {
+              const o = { task: 'transcribe', language: lang,
+                max_new_tokens: maxNewTokensFor(piece.length, mode !== 'plain'),
+                // Block the same 6-token run from repeating ("terima kasih terima kasih ...").
+                // Long enough that ordinary speech, Malay reduplication included, is untouched.
+                no_repeat_ngram_size: 6 };
+              if (mode === 'precise') { o.task = 'transcribeprecise'; o.return_timestamps = true; }
+              else if (mode === 'timestamps') { o.return_timestamps = true; }
+              const out = await asr(piece, o);
+              const t = (Array.isArray(out) ? out.map((x) => x.text).join(' ') : out.text) || '';
               // Drop any <|...|> token text left in the output and tidy the spaces.
               return t.replace(/<\\|[^|>]*\\|>/g, ' ').replace(/\\s+/g, ' ').trim();
             };
-            // Mesolitica small: its training data pairs English speech with Malay text under the
-            // <|ms|> token, so plain 'transcribe' with Malay translates English phrases into Malay.
-            // Its 'transcribeprecise' task (word-level timestamps, force-aligned to the audio)
-            // should keep the words as spoken; plain transcribe is the fallback.
-            let exact = false;
-            let text = '';
-            if (data.precise) {
-              try { text = await run(language, true); exact = !!text; } catch (_) { text = ''; }
-            }
-            if (!text) text = await run(language);
+            // Whisper sometimes stops early on a piece: it writes the first sentence, then the
+            // end token, and the rest of the speech is lost. When a piece comes back with far
+            // fewer words than its seconds of speech, run it once more the other way (with or
+            // without timestamps) and keep whichever has more words.
+            const wordCount = (t) => (t.match(/\\S+/g) || []).length;
+            const looksShort = (t, piece) => {
+              const speechS = voicedSeconds(piece);
+              return speechS >= 2.5 && wordCount(t) < speechS * 1.0;
+            };
+            const transcribeAll = async (lang) => {
+              const parts = [];
+              let exactAll = true;
+              for (const piece of pieces) {
+                // Mesolitica small: its training data pairs English speech with Malay text under
+                // the <|ms|> token, so plain 'transcribe' with Malay translates English phrases into
+                // Malay. Its 'transcribeprecise' task (word-level timestamps, force-aligned to the
+                // audio) keeps the words as spoken; plain transcribe is the fallback.
+                let t = '';
+                let mode = data.precise ? 'precise' : 'plain';
+                try { t = await runPiece(piece, lang, mode); } catch (e) { if (!data.precise) throw e; t = ''; }
+                if (data.precise && !t) { mode = 'plain'; t = await runPiece(piece, lang, mode); }
+                if (looksShort(t, piece)) {
+                  const other = mode === 'plain' ? 'timestamps' : 'plain';
+                  let t2 = '';
+                  try { t2 = await runPiece(piece, lang, other); } catch (_) { t2 = ''; }
+                  if (wordCount(t2) > wordCount(t)) { t = t2; mode = other; }
+                }
+                if (mode !== 'precise') exactAll = false;
+                if (t) parts.push(t);
+              }
+              return { text: parts.join(' ').replace(/\\s+/g, ' ').trim(), exact: exactAll && parts.length > 0 };
+            };
+            let { text, exact } = await transcribeAll(language);
             // Auto-detect guessed and got nothing back: try the other language once.
             if (!text && data.language === 'detect') {
               language = language === 'english' ? 'malay' : 'english';
-              text = await run(language);
+              ({ text, exact } = await transcribeAll(language));
               self.postMessage({ type: 'detected', id: data.id, language });
             }
             self.postMessage({ type: 'result', id: data.id, text: (text || '').trim(), exact });
@@ -3308,6 +3381,38 @@
         return { audio: pcm.slice(from, to), silent: false, trimmedFrom: from, trimmedTo: to };
       }
 
+      // Bring a note to a steady speaking level before Whisper. A phone's own recorder has no
+      // automatic gain, so a note said at arm's length can sit 30 dB below what Whisper was
+      // trained on, and the quiet words get dropped. The loud end of the speech (95th-percentile
+      // 20 ms frame) goes to about -20 dBFS; the gain stays between 0.5x and 30x and never pushes
+      // more than 1 sample in 1,000 past full scale.
+      function normalizeLoudness(pcm) {
+        const frame = 320;
+        const n = Math.floor(pcm.length / frame);
+        if (n < 10) return pcm;
+        const rms = new Float32Array(n);
+        for (let f = 0; f < n; f++) {
+          let sum = 0;
+          for (let i = f * frame; i < (f + 1) * frame; i++) sum += pcm[i] * pcm[i];
+          rms[f] = Math.sqrt(sum / frame);
+        }
+        const loud = Array.from(rms).sort((a, b) => a - b)[Math.floor(n * 0.95)];
+        if (!(loud > 1e-5)) return pcm;
+        const step = Math.max(1, Math.floor(pcm.length / 200000));
+        const peaks = [];
+        for (let i = 0; i < pcm.length; i += step) peaks.push(Math.abs(pcm[i]));
+        peaks.sort((a, b) => a - b);
+        const peak = peaks[Math.floor(peaks.length * 0.999)] || 1e-5;
+        const gain = Math.max(0.5, Math.min(30, 0.1 / loud, 0.99 / peak));
+        if (Math.abs(gain - 1) < 0.1) return pcm;
+        const out = new Float32Array(pcm.length);
+        for (let i = 0; i < pcm.length; i++) {
+          const v = pcm[i] * gain;
+          out[i] = v > 1 ? 1 : v < -1 ? -1 : v;
+        }
+        return out;
+      }
+
       // Belt and braces for the token cap: if Whisper repeats a phrase of 2 to 8 words three or
       // more times in a row ("saya akan beritahu saya saya akan beritahu saya ..."), or one word
       // four or more times, keep one copy. Shorter runs are left alone, since people do say
@@ -3339,7 +3444,9 @@
       async function prepareWhisperAudio(mem) {
         try {
           const pcm = await decodeAudioBlobTo16kMono(mem.audioBlob);
-          return trimSilence(pcm, 16000);
+          const trimmed = trimSilence(pcm, 16000);
+          if (!trimmed.silent) trimmed.audio = normalizeLoudness(trimmed.audio);
+          return trimmed;
         } catch (error) {
           return { error };
         }
