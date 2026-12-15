@@ -4136,6 +4136,8 @@
       }
 
       const GEMINI_TIMEOUT_MS = 75000;
+      // Which Gemini model and try is running now, for the progress line.
+      let geminiStage = '';
       async function geminiRequest(model, body, key) {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), GEMINI_TIMEOUT_MS);
@@ -4216,6 +4218,7 @@
           body.generationConfig = JSON.parse(JSON.stringify(baseConfig));
           for (let attempt = 0; attempt < 4; attempt++) {
             const t0 = performance.now();
+            geminiStage = `${model}${model !== chosen ? ', the backup model' : ''}${attempt ? `, try ${attempt + 1}` : ''}`;
             try {
               res = await geminiRequest(model, body, key);
             } catch (e) {
@@ -4487,6 +4490,22 @@
       // while the model runs was tried and dropped, because on a phone it holds two notes' audio
       // next to the model and the memory pressure can freeze the device. The full memory list is
       // reloaded once at the end instead of after every note.
+      // One line that says who is writing out the note and for how long, in the notice and under
+      // the record button, refreshed every second while it works.
+      function showProgress(text) {
+        el.systemNotice.textContent = text;
+        el.systemNotice.classList.remove('hidden');
+        clearTimeout(noticeTimeout);
+        noticeTimeout = setTimeout(() => el.systemNotice.classList.add('hidden'), 60000);
+        if (!state.isRecording) el.captureStatusText.textContent = text.split(' · ').slice(0, 2).join(' · ');
+      }
+      function phoneModelName() {
+        const m = state.whisperModel || '';
+        if (/malaysian-whisper-small/.test(m)) return 'Malaysian small';
+        if (/malaysian-whisper-base/.test(m)) return 'Malaysian base';
+        return 'Whisper ' + (m.split('whisper-').pop() || '');
+      }
+
       async function runWhisperOn(memories, { offerManualFallback = false, skipSilent = false } = {}) {
         if (state.whisperBusy) return showNotice('Whisper is already working…');
         const withAudio = memories.filter((m) => m.audioBlob);
@@ -4507,11 +4526,15 @@
             // too big) falls back to the phone's Whisper model for this note.
             if (geminiUsable() && !geminiOffForBatch) {
               setWhisperButtonLabel(`Gemini ${done + 1}/${withAudio.length}`);
-              showNotice(`Transcribing ${done + 1} of ${withAudio.length} with Gemini…`, 60000);
               const gStart = performance.now();
-              const gTick = setInterval(() => {
-                el.upgradeQueuedLabel.textContent = `Gemini ${done + 1}/${withAudio.length} · ${Math.round((performance.now() - gStart) / 1000)}s`;
-              }, 1000);
+              geminiStage = geminiModel();
+              const gShow = () => {
+                const secs = Math.round((performance.now() - gStart) / 1000);
+                el.upgradeQueuedLabel.textContent = `Gemini ${done + 1}/${withAudio.length} · ${secs}s`;
+                showProgress(`Writing out with Gemini · ${secs} s · note ${done + 1} of ${withAudio.length} (${geminiStage}). After ${GEMINI_TIMEOUT_MS / 1000} s without an answer the backup model takes over, then the phone's model.`);
+              };
+              gShow();
+              const gTick = setInterval(gShow, 1000);
               try {
                 const g = await geminiTranscribe(mem).finally(() => clearInterval(gTick));
                 if (g.transcript) { await applyGeminiResult(mem, g); }
@@ -4547,9 +4570,13 @@
               // Count the seconds on the button ("Whisper 2/4 · 35s") so a slow note on a phone's
               // CPU visibly moves and isn't mistaken for a hang.
               const tickStart = performance.now();
-              const tick = setInterval(() => {
-                if (!whisperLoading) el.upgradeQueuedLabel.textContent = `${whisperBatchLabel} · ${Math.round((performance.now() - tickStart) / 1000)}s`;
-              }, 1000);
+              const wShow = () => {
+                const secs = Math.round((performance.now() - tickStart) / 1000);
+                if (!whisperLoading) el.upgradeQueuedLabel.textContent = `${whisperBatchLabel} · ${secs}s`;
+                showProgress(`${whisperLoading ? "Loading the phone's model" : "Writing out with the phone's model"} · ${secs} s · note ${done + 1} of ${withAudio.length} (${phoneModelName()})${geminiFailNote ? `. Gemini didn't work: ${geminiFailNote}` : ''}`);
+              };
+              wShow();
+              const tick = setInterval(wShow, 1000);
               try {
                 const malay = isMalayWhisper(state.whisperModel);
                 whisperDetectedLang = null;
@@ -4610,6 +4637,7 @@
         } finally {
           state.whisperBusy = false;
           setWhisperButtonLabel();
+          if (!state.isRecording) el.captureStatusText.textContent = captureIdleText();
         }
       }
 

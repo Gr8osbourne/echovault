@@ -264,6 +264,8 @@ public class Reminders extends BroadcastReceiver {
                 || AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED.equals(action)) {
             log(context, "phone restarted, app updated or alarm permission changed: setting reminders again");
             rescheduleAll(context);
+            // An app update also brings a new widget look: redraw widgets already on the home screen.
+            try { RecordWidgetProvider.updateAll(context); } catch (Exception ignored) {}
             return;
         }
         if (!ACTION_FIRE.equals(action)) return;

@@ -57,6 +57,9 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         RecorderService.createChannels(this);
         Reminders.createChannel(this);
+        // Redraw home-screen widgets with this version's look (also covers an update that the
+        // package-replaced broadcast missed).
+        try { RecordWidgetProvider.updateAll(this); } catch (Exception ignored) {}
 
         FrameLayout root = new FrameLayout(this);
         rootView = root;
@@ -309,6 +312,7 @@ public class MainActivity extends Activity {
         super.onConfigurationChanged(newConfig);
         // Dark theme switched on or off (uiMode is handled here, so the page isn't reloaded).
         if (web != null) web.evaluateJavascript("window.__evApplyTheme && window.__evApplyTheme()", null);
+        try { RecordWidgetProvider.updateAll(this); } catch (Exception ignored) {}
     }
 
     private void applyInsets(View root) {
