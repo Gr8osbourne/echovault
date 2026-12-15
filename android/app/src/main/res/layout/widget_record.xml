@@ -28,7 +28,7 @@
         android:fontFamily="sans-serif-medium"
         android:maxLines="1"
         android:text="@string/widget_record"
-        android:textColor="@color/w_on_brand"
+        android:textColor="@color/w_on_container"
         android:textSize="12sp"
         android:visibility="gone" />
 
@@ -38,7 +38,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:fontFamily="sans-serif-medium"
-        android:textColor="@color/w_on_brand"
+        android:textColor="@color/w_on_error_container"
         android:textSize="12sp"
         android:visibility="gone" />
 </LinearLayout>
