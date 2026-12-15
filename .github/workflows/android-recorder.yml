@@ -43,15 +43,32 @@ jobs:
         run: gradle -p android assembleDebug --no-daemon --stacktrace
 
       - name: Name the APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk EchoVaultRecorder.apk
+        run: |
+          VERSION=$(tr -d '[:space:]' < android/VERSION)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "EchoVault-v$VERSION.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk EchoVaultRecorder.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: EchoVaultRecorder
-          path: EchoVaultRecorder.apk
+          name: EchoVault-v${{ env.VERSION }}
+          path: EchoVault-v${{ env.VERSION }}.apk
 
-      # A fixed download link for the phone: .../releases/download/recorder-test/EchoVaultRecorder.apk
-      - name: Publish test release
+      # Each version keeps its own download: .../releases/download/echovault-app-v0.2/EchoVault-v0.2.apk
+      # A rebuild of the same version replaces it. recorder-test always holds the newest build.
+      - name: Publish this version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="echovault-app-v$VERSION"
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" "EchoVault-v$VERSION.apk" \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "EchoVault app v$VERSION (test build)" \
+            --notes "$(git log -1 --format=%B "$GITHUB_SHA")"
+
+      - name: Update the newest-build link
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -59,5 +76,5 @@ jobs:
           gh release create recorder-test EchoVaultRecorder.apk \
             --prerelease \
             --target "$GITHUB_SHA" \
-            --title "EchoVault Recorder (test build)" \
-            --notes "Test build of the EchoVault Recorder widget app from ${GITHUB_SHA::7} (branch ${GITHUB_REF_NAME}). Install on Android by opening EchoVaultRecorder.apk."
+            --title "EchoVault app, newest test build (v$VERSION)" \
+            --notes "Newest test build: v$VERSION. Each version also has its own release, echovault-app-v$VERSION."

@@ -21,7 +21,8 @@ android {
         minSdk = 29
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        // The version people see ("v0.2") lives in android/VERSION; bump it for each test build.
+        versionName = rootProject.file("VERSION").readText().trim()
     }
 
     buildTypes {

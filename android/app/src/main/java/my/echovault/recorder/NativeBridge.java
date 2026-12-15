@@ -349,6 +349,16 @@ final class NativeBridge {
         }
     }
 
+    /** The app's version name, such as "0.2", shown next to the EchoVault title. */
+    @JavascriptInterface
+    public String appVersion() {
+        try {
+            return activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     // ------------------------------------------------------------------ widget inbox
 
     @JavascriptInterface
