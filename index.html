@@ -98,12 +98,14 @@
       transition: border-radius 450ms cubic-bezier(0.34, 1.56, 0.64, 1), background-color 250ms, transform 200ms cubic-bezier(0.2, 0, 0, 1), box-shadow 250ms;
     }
     #captureOrbBtn:active { transform: scale(0.92); }
+    /* v0.17: the record button is always EchoVault green with a white mic, in light and dark mode,
+       the same green as the home-screen widget (#148038). Red while recording, as before. */
     .orb-idle {
-      background: rgb(var(--ev-primaryContainer));
-      color: rgb(var(--ev-onPrimaryContainer));
+      background: rgb(20 128 56);
+      color: #fff;
       box-shadow: 0 6px 18px rgb(0 0 0 / 0.18), 0 2px 4px rgb(0 0 0 / 0.12);
     }
-    .orb-idle #orbMicIcon, .orb-idle #orbHintText { color: rgb(var(--ev-onPrimaryContainer)); }
+    .orb-idle #orbMicIcon, .orb-idle #orbHintText { color: #fff; }
     .orb-recording {
       border-radius: 50% !important;
       background: rgb(var(--ev-coral));
