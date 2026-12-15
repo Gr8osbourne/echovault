@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">EchoVault Recorder</string>
+    <string name="widget_name">EchoVault Record</string>
+    <string name="widget_description">Tap to record a note, tap again to stop. Nothing opens.</string>
+    <string name="widget_record">Record</string>
+    <string name="widget_stop">Tap to stop</string>
+    <string name="widget_setup">Set up</string>
+</resources>

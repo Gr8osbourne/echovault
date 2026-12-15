@@ -255,6 +255,17 @@
           <span id="queuedCountBadge" class="font-mono text-[11px] px-1 rounded bg-ev-amber/20">0</span>
         </button>
 
+        <!-- Import audio files (e.g. recordings from the EchoVault Recorder widget) -->
+        <button
+          id="importAudioBtn"
+          type="button"
+          title="Import recordings (EchoVault Recorder widget saves them in Recordings/EchoVault)"
+          class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-muted hover:text-ev-text transition"
+        >
+          Import
+        </button>
+        <input id="importAudioInput" type="file" accept="audio/*,.m4a,.mp3,.wav,.ogg,.opus,.webm,.aac" multiple class="hidden" />
+
         <!-- Seed Demo Data -->
         <button
           id="seedDemoBtn"
@@ -1292,6 +1303,8 @@
         closeNotesBtn: document.getElementById('closeNotesBtn'),
         tierToggleBtn: document.getElementById('tierToggleBtn'),
         tierToggleDot: document.getElementById('tierToggleDot'),
+        importAudioBtn: document.getElementById('importAudioBtn'),
+        importAudioInput: document.getElementById('importAudioInput'),
         tierToggleLabel: document.getElementById('tierToggleLabel'),
         upgradeQueuedBtn: document.getElementById('upgradeQueuedBtn'),
         queuedCountBadge: document.getElementById('queuedCountBadge'),
@@ -3612,6 +3625,123 @@
         syncCaptureModeToggle();
       });
 
+      /* ----- Import recordings (EchoVault Recorder widget, or any audio file) -----
+       * Each file becomes a queued note (audio kept, no text yet), dated from the recorder's
+       * file name (EchoVault_YYYY-MM-DD_HH-MM-SS.m4a) or the file's own date. A file already
+       * imported (same name and size) is skipped, so picking the whole folder again is safe.
+       * Upgrade Queued then transcribes them with Whisper on the phone. */
+      const AUDIO_EXT_MIME = { m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', webm: 'audio/webm', '3gp': 'audio/3gpp' };
+
+      function importedAudioMime(file) {
+        const ext = ((file.name || '').split('.').pop() || '').toLowerCase();
+        if (AUDIO_EXT_MIME[ext]) return AUDIO_EXT_MIME[ext];
+        if (file.type && file.type.startsWith('audio/')) return file.type === 'audio/x-m4a' ? 'audio/mp4' : file.type;
+        return '';
+      }
+
+      function importedAudioTime(file) {
+        const m = /(\d{4})-(\d{2})-(\d{2})[_ T](\d{2})[-.:](\d{2})[-.:](\d{2})/.exec(file.name || '');
+        if (m) {
+          const t = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
+          if (Number.isFinite(t)) return t;
+        }
+        return file.lastModified || Date.now();
+      }
+
+      async function importAudioFiles(fileList) {
+        const files = Array.from(fileList || []);
+        if (!files.length) return;
+        const all = await dbApi.getAll();
+        const seen = new Set(all.map((m) => m.importKey).filter(Boolean));
+        const added = [];
+        let skipped = 0;
+        let notAudio = 0;
+        for (const file of files) {
+          const mime = importedAudioMime(file);
+          if (!mime) { notAudio++; continue; }
+          const key = `${file.name}|${file.size}`;
+          if (seen.has(key)) { skipped++; continue; }
+          seen.add(key);
+          const createdAt = importedAudioTime(file);
+          added.push({
+            id: `mem_${createdAt}_${Math.random().toString(36).slice(2, 7)}`,
+            createdAt,
+            lastRecalledAt: null,
+            audioBlob: new Blob([file], { type: mime }),
+            audioMimeType: mime,
+            transcript: '[Audio queued for transcription]',
+            transcriptionTier: 'queued',
+            entities: { places: [], times: [], contacts: [], keywords: [] },
+            links: [],
+            warmth: 1.0,
+            syncState: 'local',
+            importedFrom: file.name,
+            importKey: key
+          });
+        }
+        if (added.length) {
+          await dbApi.putMany(added);
+          await refreshMemoriesFromDb();
+          setTimeout(async () => {
+            await rebuildAllGraphLinks();
+            await refreshMemoriesFromDb();
+          }, 30);
+        }
+        const parts = [];
+        parts.push(added.length
+          ? `Imported ${added.length} recording${added.length === 1 ? '' : 's'}. Tap Upgrade Queued to transcribe.`
+          : 'No new recordings to import.');
+        if (skipped) parts.push(`${skipped} already imported.`);
+        if (notAudio) parts.push(`${notAudio} not audio, left out.`);
+        showNotice(parts.join(' '), 6000);
+      }
+
+      el.importAudioBtn.addEventListener('click', () => el.importAudioInput.click());
+      el.importAudioInput.addEventListener('change', async () => {
+        try {
+          await importAudioFiles(el.importAudioInput.files);
+        } catch (err) {
+          console.error('Import failed:', err);
+          showNotice(`Couldn’t import: ${err && err.message ? err.message : err}`, 8000);
+        } finally {
+          el.importAudioInput.value = '';
+        }
+      });
+
+      // Files shared to the installed app (Android share sheet -> "EchoVault"). The service worker
+      // parks them in the "echovault-shared" cache and opens index.html?shared=1.
+      async function takeSharedFiles() {
+        let wanted = false;
+        try {
+          const url = new URL(window.location.href);
+          wanted = url.searchParams.has('shared');
+          if (wanted) {
+            url.searchParams.delete('shared');
+            history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+          }
+        } catch (_) {}
+        if (!wanted || !('caches' in window)) return;
+        try {
+          const cache = await caches.open('echovault-shared');
+          const reqs = await cache.keys();
+          const files = [];
+          for (const req of reqs) {
+            const res = await cache.match(req);
+            if (!res) continue;
+            const blob = await res.blob();
+            const name = decodeURIComponent(res.headers.get('X-File-Name') || 'shared-audio');
+            const lastModified = Number(res.headers.get('X-Last-Modified')) || Date.now();
+            files.push(new File([blob], name, { type: blob.type, lastModified }));
+            await cache.delete(req);
+          }
+          if (files.length) await importAudioFiles(files);
+          else showNotice('The shared file didn’t arrive. Try Import instead.', 6000);
+        } catch (err) {
+          console.error('Shared import failed:', err);
+          showNotice('Couldn’t import the shared file. Try Import instead.', 6000);
+        }
+      }
+
       el.upgradeQueuedBtn.addEventListener('click', handleUpgradeQueued);
       el.seedDemoBtn.addEventListener('click', seedDemoMemories);
       el.syncJsonBtn.addEventListener('click', exportBrainIndexJson);
@@ -3902,6 +4032,7 @@
         try {
           await dbApi.init();
           await refreshMemoriesFromDb();
+          await takeSharedFiles();
           scheduleMidnightRollover();
           document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {

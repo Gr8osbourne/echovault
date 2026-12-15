@@ -3,7 +3,7 @@
 // Only this app's own files (same origin, inside this folder) are handled, network first,
 // so a new build shows up straight away. Whisper model files (Hugging Face / jsDelivr) are
 // never touched here; transformers.js keeps its own cache for them.
-const CACHE = 'echovault-shell-v1';
+const CACHE = 'echovault-shell-v2';
 const SCOPE = new URL('./', self.location).href;
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
@@ -24,8 +24,35 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// Android share sheet -> EchoVault: park the files, then open the page, which imports them.
+async function receiveShare(request) {
+  try {
+    const form = await request.formData();
+    const files = form.getAll('audio').filter((f) => f && typeof f === 'object' && 'size' in f);
+    const cache = await caches.open('echovault-shared');
+    let i = 0;
+    for (const file of files) {
+      const key = new URL(`./__shared/${Date.now()}_${i++}`, SCOPE).href;
+      await cache.put(key, new Response(file, {
+        headers: {
+          'Content-Type': file.type || 'application/octet-stream',
+          'X-File-Name': encodeURIComponent(file.name || 'shared-audio'),
+          'X-Last-Modified': String(file.lastModified || Date.now())
+        }
+      }));
+    }
+  } catch (err) {
+    // Fall through: the page will say nothing arrived.
+  }
+  return Response.redirect(new URL('./index.html?shared=1', SCOPE).href, 303);
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
+  if (req.method === 'POST' && req.url.startsWith(new URL('./share-target', SCOPE).href)) {
+    event.respondWith(receiveShare(req));
+    return;
+  }
   if (req.method !== 'GET' || !req.url.startsWith(SCOPE)) return;
   event.respondWith((async () => {
     try {
