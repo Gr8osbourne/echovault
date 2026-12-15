@@ -312,7 +312,7 @@ final class NativeBridge {
     }
 
     private static String unescape(String s) {
-        return s.replace("\\n", "\n").replace("\\N", "\n").replace("\\,", ",").replace("\;", ";").replace("\\\\", "\\");
+        return s.replace("\\n", "\n").replace("\\N", "\n").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\");
     }
 
     private static Long parseIcsTime(String v) {
