@@ -359,6 +359,20 @@ final class NativeBridge {
         }
     }
 
+    // ------------------------------------------------------------------ reminders
+
+    @JavascriptInterface
+    public void scheduleReminder(String id, double fireAt, String title, String body) {
+        if (id == null || id.isEmpty()) return;
+        Reminders.schedule(activity, id, (long) fireAt, title == null ? "" : title, body == null ? "" : body);
+    }
+
+    @JavascriptInterface
+    public void cancelReminder(String id) {
+        if (id == null || id.isEmpty()) return;
+        Reminders.cancel(activity, id);
+    }
+
     // ------------------------------------------------------------------ widget inbox
 
     @JavascriptInterface

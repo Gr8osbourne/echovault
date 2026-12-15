@@ -53,6 +53,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         RecorderService.createChannels(this);
+        Reminders.createChannel(this);
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF0B0D10);

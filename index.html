@@ -885,7 +885,7 @@
         'want', 'was', 'we', 'were', 'what', 'when', 'where', 'who', 'will', 'with',
         'would', 'you', 'your', 'am', 'pm', 'monday', 'tuesday', 'wednesday',
         'thursday', 'friday', 'saturday', 'sunday', 'morning', 'afternoon', 'evening',
-        'hours', 'hour', 'minutes', 'minute', 'remember', 'note', 'about', 'check',
+        'hours', 'hour', 'minutes', 'minute', 'remember', 'note', 'about', 'check', 'make',
         // Bahasa Melayu / Manglish function words
         'saya', 'aku', 'kita', 'kami', 'dia', 'mereka', 'awak', 'kau', 'nak', 'hendak', 'akan',
         'perlu', 'kena', 'dan', 'atau', 'yang', 'ini', 'itu', 'tu', 'untuk', 'utk', 'pada', 'dengan',
@@ -906,6 +906,25 @@
         jumaat: 'friday', sabtu: 'saturday', ahad: 'sunday'
       };
       const DAY_NAME_ONLY_RE = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Today|Tomorrow|Tonight|Isnin|Selasa|Rabu|Khamis|Jumaat|Sabtu|Ahad|Esok|Lusa)$/i;
+
+      // Capitalised words after "in"/"from" that are not places.
+      const NOT_PLACE_RE = /^(?:January|February|March|April|May|June|July|August|September|October|November|December|Januari|Februari|Mac|Mei|Jun|Julai|Ogos|Oktober|Disember|English|Malay|Bahasa|Melayu|Chinese|Mandarin|Tamil|Arabic|Q[1-4]|The|This|That|A|An|My|Our|Your|Their|His|Her|Total|Person|Charge|Progress|Advance|Fact|Case|General|Time|Order)$/;
+
+      // Well-known places in Malaysia, matched in any case. Longer names first.
+      const KNOWN_PLACES = [
+        'Mid Valley Southkey', 'Mid Valley', 'The Gardens Mall', 'KLCC', 'Suria KLCC', 'Pavilion Bukit Jalil', 'Pavilion',
+        'Bangsar South', 'Bangsar Shopping Centre', 'Bangsar', 'Sunway Pyramid', 'Sunway Velocity', 'Sunway',
+        'Bukit Bintang', 'Bukit Jalil', 'Bukit Damansara', 'Damansara Heights', 'Damansara Utama', 'Mutiara Damansara',
+        'Kota Damansara', 'Damansara', 'Mont Kiara', 'Sri Hartamas', 'TTDI', 'Petaling Jaya', 'Subang Jaya',
+        'Shah Alam', 'Setia Alam', 'Putrajaya', 'Cyberjaya', 'Puchong', 'Cheras', 'Ampang', 'Kepong', 'Setapak', 'Wangsa Maju',
+        'Kuala Lumpur', 'KL Sentral', 'TRX', 'Tun Razak Exchange', 'Merdeka 118', 'IOI City Mall', 'IOI Mall', '1 Utama',
+        'One Utama', 'The Curve', 'IKEA', 'Paradigm Mall', 'Sunway Pyramid', 'MyTown', 'Lalaport', 'Klang', 'Kajang',
+        'Bangi', 'Rawang', 'Seremban', 'Nilai', 'Melaka', 'Penang', 'Ipoh', 'Johor Bahru', 'Kota Kinabalu', 'Kuching',
+        'KLIA2', 'KLIA', 'Subang Airport', 'Menara TM', 'TM Annexe', 'Brickfields', 'Chow Kit', 'Kampung Baru',
+        'Titiwangsa', 'Chinatown', 'Petaling Street', 'Genting', 'Cameron Highlands', 'Langkawi'
+      ].filter((n, i, a) => a.indexOf(n) === i).map((n) => [
+        new RegExp(`(?<![A-Za-z0-9])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')}(?![A-Za-z0-9])`, 'i'), n
+      ]);
 
       // Keep the first `minKeep` words, then continue only while words start with a capital letter.
       function keepCapitalizedRun(text, minKeep = 1) {
@@ -931,7 +950,8 @@
       }
 
       function extractEntities(text) {
-        const raw = (text || '').trim();
+        // Whisper writes "3 p.m."; the time patterns read "3 pm".
+        const raw = (text || '').trim().replace(/\b([ap])\.\s?m\.?(?![a-z])/gi, (m, x) => `${x.toLowerCase()}m`);
         if (!raw) {
           return { places: [], times: [], contacts: [], keywords: [] };
         }
@@ -972,6 +992,11 @@
           const t = times[i].toLowerCase();
           if (times.some((o, j) => j !== i && o.length > t.length && o.toLowerCase().includes(t))) times.splice(i, 1);
         }
+        // "at 3" next to "tomorrow 3 pm" is the same moment said once.
+        for (let i = times.length - 1; i >= 0; i--) {
+          const bare = times[i].match(/^(?:at|by)\s+(\d{1,2}(?::\d{2})?)$/i);
+          if (bare && times.some((o, j) => j !== i && new RegExp(`(?:^|\\s)${bare[1]}(?![\\d:])`).test(o))) times.splice(i, 1);
+        }
         // A day said apart from its clock time ("besok makan ... jam 8:00 pagi", "tomorrow, lunch
         // with Ali at 1pm") is one moment: merge the first day-only phrase with the first clock-only one.
         const hasClock = (t) => /\d/.test(t) && !/\b(?:in|dalam)\s+\d/i.test(t);
@@ -1002,14 +1027,21 @@
         }
 
         // 3) PLACE extraction
-        const placePrepRe = /\b(?:at|to|near|visit|inside|outside|from|di|ke|kat|dekat|dari)\s+(?:the\s+)?([A-Z][A-Za-z0-9'&-]+(?:\s+[A-Z][A-Za-z0-9'&-]+){0,3})/g;
+        const placePrepRe = /\b(?:at|to|near|visit|inside|outside|from|in|di|ke|kat|dekat|dari)\s+(?:the\s+)?([A-Z][A-Za-z0-9'&-]+(?:\s+[A-Z][A-Za-z0-9'&-]+){0,3})/g;
         while ((match = placePrepRe.exec(raw)) !== null) {
           const cand = match[1].trim();
           const isContact = contacts.some((c) => c.toLowerCase() === cand.toLowerCase());
           const isDay = DAY_NAME_ONLY_RE.test(cand.split(/\s+/)[0]);
-          if (!isContact && !isDay) {
+          // "in" also comes before months, languages and other non-places ("in January", "in English").
+          const notPlace = NOT_PLACE_RE.test(cand.split(/\s+/)[0]);
+          if (!isContact && !isDay && !notPlace) {
             places.push(cand);
           }
+        }
+        // Well-known Malaysian places, found in any case and without "at"/"in" in front, since a
+        // speech draft is often all lowercase ("meeting kat mid valley").
+        for (const [re, name] of KNOWN_PLACES) {
+          if (re.test(raw)) places.push(name);
         }
         const venueRe = /\b([A-Za-z0-9'&-]+(?:\s+[A-Za-z0-9'&-]+){0,2}\s+(?:Cafe|Coffee|Office|Station|Airport|Hospital|Clinic|Gym|Mall|Park|Street|St|Ave|Avenue|Road|Rd|Studio|Market|Hotel|Restaurant|Library|Bistro|Lab|HQ))\b/gi;
         while ((match = venueRe.exec(raw)) !== null) {
@@ -1045,7 +1077,9 @@
           malayVenueRe.lastIndex = match.index + match[0].length;
         }
 
-        const cleanPlaces = dedupeClean(places);
+        // Keep "Bangsar South" over "Bangsar" when both were found.
+        const cleanPlaces = dedupeClean(places).filter((p, i, all) =>
+          !all.some((o, j) => j !== i && o.length > p.length && o.toLowerCase().split(/\s+/).join(' ').includes(p.toLowerCase())));
         const cleanTimes = dedupeClean(times);
         const cleanContacts = dedupeClean(contacts);
 
@@ -1258,7 +1292,7 @@
       function parseNaturalTimeToDate(timeText, refDate) {
         const now = refDate ? new Date(refDate) : new Date();
         const target = new Date(now.getTime());
-        const txt = normalizeMalayTime((timeText || '').toLowerCase().trim());
+        const txt = normalizeMalayTime((timeText || '').toLowerCase().trim().replace(/\b([ap])\.\s?m\.?(?![a-z])/g, '$1m'));
 
         if (!txt) {
           target.setHours(now.getHours() + 1, 0, 0, 0);
@@ -1378,6 +1412,67 @@
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
         showNotice(`${window.__evIsNativeApp ? 'Opening Calendar for' : 'Alarm .ics downloaded for'} ${startDate.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`);
+      }
+
+      // In the Android app, a note with a time sets a phone reminder by itself: a notification
+      // 15 minutes before a clock time ("tomorrow 3 pm" -> 2:45 PM), or right at the time for "in
+      // 10 minutes". It doesn't touch the calendar; the .ics button still adds a calendar event.
+      // Saved on the note as reminderAt (the event) and reminderFireAt (the notification).
+      const REMINDER_LEAD_MS = 15 * 60000;
+      function reminderTimesFor(mem) {
+        const t = ((mem.entities && mem.entities.times) || [])[0];
+        if (!t) return null;
+        const at = parseNaturalTimeToDate(t, mem.createdAt || Date.now());
+        if (!at || isNaN(at.getTime())) return null;
+        const now = Date.now();
+        if (at.getTime() <= now + 30000) return null;
+        const relative = /\b(?:in|dalam)\s+\d/i.test(t);
+        let fire = relative ? at.getTime() : at.getTime() - REMINDER_LEAD_MS;
+        if (fire < now + 30000) fire = at.getTime();
+        return { at: at.getTime(), fire, timeText: t };
+      }
+
+      function canSetPhoneReminders() {
+        return !!(window.EchoVaultNative && window.EchoVaultNative.scheduleReminder);
+      }
+
+      // Sets, moves or clears the phone reminder for one note to match its current text.
+      // Returns true when the note changed (so the caller saves it).
+      function syncPhoneReminder(mem, { announce = false } = {}) {
+        if (!canSetPhoneReminders() || !mem) return false;
+        const N = window.EchoVaultNative;
+        const want = mem.doneAt || mem.reminderOff ? null : reminderTimesFor(mem);
+        if (!want) {
+          if (mem.reminderFireAt) {
+            try { N.cancelReminder(mem.id); } catch (_) {}
+            delete mem.reminderAt;
+            delete mem.reminderFireAt;
+            return true;
+          }
+          return false;
+        }
+        if (mem.reminderFireAt === want.fire && mem.reminderAt === want.at) return false;
+        const when = new Date(want.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+        const text = (mem.transcript || '').replace(/\s+/g, ' ').trim();
+        const place = ((mem.entities && mem.entities.places) || [])[0];
+        const title = text.length > 70 ? `${text.slice(0, 70).trim()}…` : (text || 'EchoVault reminder');
+        const body = [when, place].filter(Boolean).join(' · ');
+        try {
+          N.scheduleReminder(mem.id, want.fire, title, body);
+        } catch (_) {
+          return false;
+        }
+        mem.reminderAt = want.at;
+        mem.reminderFireAt = want.fire;
+        if (announce) {
+          const fireText = new Date(want.fire).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+          showNotice(`Reminder set for ${fireText}${want.fire < want.at ? ' (15 min before)' : ''}`, 4000);
+        }
+        return true;
+      }
+
+      async function syncPhoneReminderAndSave(mem, opts) {
+        if (syncPhoneReminder(mem, opts)) await dbApi.put(mem);
       }
 
       /* ==========================================================================
@@ -1972,6 +2067,8 @@
           syncState: 'local'
         };
 
+        if (tier !== 'queued') syncPhoneReminder(memory, { announce: true });
+
         // 1. Immediately commit to IndexedDB (non-blocking capture)
         await dbApi.put(memory);
         await refreshMemoriesFromDb();
@@ -2036,6 +2133,7 @@
         if (editedTime && !mem.entities.times.includes(editedTime)) {
           mem.entities.times = [editedTime, ...mem.entities.times];
         }
+        syncPhoneReminder(mem, { announce: true });
         await dbApi.put(mem);
       }
 
@@ -2190,6 +2288,19 @@
         tagsRow.className = 'flex flex-wrap gap-1.5';
         (ents.places || []).forEach((p) => tagsRow.appendChild(makeTagPill(`📍 ${p}`, 'bg-ev-cyan/15 text-ev-cyan', () => openRecallDrawer(p, `Place: ${p}`))));
         (ents.times || []).forEach((t) => tagsRow.appendChild(makeTagPill(`⏰ ${t}`, 'bg-ev-amber/15 text-ev-amber', () => openRecallDrawer(t, `Time: ${t}`))));
+        if (memory.reminderFireAt && memory.reminderFireAt > Date.now()) {
+          const fireText = new Date(memory.reminderFireAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+          tagsRow.appendChild(makeTagPill(`🔔 ${fireText}`, 'bg-ev-emerald/15 text-ev-emerald', async () => {
+            if (!window.confirm(`Turn off the reminder for ${fireText}?`)) return;
+            const mem = await dbApi.get(memory.id);
+            if (!mem) return;
+            mem.reminderOff = true;
+            syncPhoneReminder(mem);
+            await dbApi.put(mem);
+            await refreshMemoriesFromDb();
+            showNotice('Reminder off', 2000);
+          }));
+        }
         (ents.contacts || []).forEach((c) => tagsRow.appendChild(makeTagPill(`👤 ${c}`, 'bg-ev-amber/10 text-ev-amber', () => openRecallDrawer(c, `Contact: ${c}`))));
         (ents.keywords || []).forEach((k) => tagsRow.appendChild(makeTagPill(`#${k}`, 'bg-ev-purple/15 text-ev-purple', () => openRecallDrawer(k, `Topic: #${k}`))));
         if (tagsRow.childElementCount > 0) card.appendChild(tagsRow);
@@ -2391,6 +2502,7 @@
           el.actionToast.classList.add('hidden');
           state.toastMemoryId = null;
         }
+        if (mem.reminderFireAt && canSetPhoneReminders()) { try { window.EchoVaultNative.cancelReminder(id); } catch (_) {} }
         await dbApi.delete(id);
         await refreshAfterVaultChange();
 
@@ -2409,6 +2521,7 @@
         const mem = state.undoMemory;
         hideUndoToast();
         if (!mem) return;
+        if (mem.reminderFireAt) { delete mem.reminderFireAt; delete mem.reminderAt; syncPhoneReminder(mem); }
         await dbApi.put(mem);
         await refreshAfterVaultChange();
         showNotice('Memory restored', 2000);
@@ -2423,6 +2536,7 @@
         const mem = await dbApi.get(id);
         if (!mem) return;
         mem.doneAt = done ? Date.now() : null;
+        syncPhoneReminder(mem);
         await dbApi.put(mem);
         await refreshMemoriesFromDb();
       }
@@ -3512,6 +3626,7 @@
             : '');
         delete mem.noSpeech;
         mem.entities = extractEntities(text);
+        syncPhoneReminder(mem, { announce: true });
         await dbApi.put(mem);
       }
 
@@ -4323,6 +4438,47 @@
         if (v && tag) { tag.textContent = `v${v}`; tag.classList.remove('hidden'); }
       } catch (_) {}
 
+      // When the place and time reading improves, read existing notes again once, so a note like
+      // "meeting in Mid Valley at 3 p.m." gets its place, and (in the Android app) its reminder.
+      // A place or time typed in Verify / Edit stays: only the extracted ones are refreshed.
+      const ENTITY_VERSION = 2;
+      async function refreshEntitiesOnce() {
+        let done = 0;
+        try { done = Number(localStorage.getItem('echovault_entity_version') || 0); } catch (_) {}
+        if (done >= ENTITY_VERSION) return;
+        const all = await dbApi.getAll();
+        let changed = 0;
+        for (const mem of all) {
+          const text = mem.transcript;
+          if (!text || text === QUEUED_PLACEHOLDER || text === NO_SPEECH_PLACEHOLDER) continue;
+          const fresh = extractEntities(text);
+          const old = mem.entities || {};
+          // Keep anything the old reading had that the new one doesn't, e.g. an edited place.
+          const merge = (a, b) => dedupeClean([...(a || []), ...(b || [])]);
+          const oldExtracted = extractEntitiesVersion1Keys(old, fresh);
+          mem.entities = {
+            places: merge(fresh.places, oldExtracted.places),
+            times: merge(fresh.times, oldExtracted.times),
+            contacts: merge(fresh.contacts, old.contacts),
+            keywords: fresh.keywords
+          };
+          syncPhoneReminder(mem);
+          await dbApi.put(mem);
+          changed++;
+        }
+        try { localStorage.setItem('echovault_entity_version', String(ENTITY_VERSION)); } catch (_) {}
+        if (changed) await refreshMemoriesFromDb();
+      }
+      // Old places/times that aren't just pieces of the new ones ("at 3" inside "tomorrow 3 pm").
+      function extractEntitiesVersion1Keys(old, fresh) {
+        const covered = (item, list) => list.some((o) => o.toLowerCase().includes(item.toLowerCase()) ||
+          item.toLowerCase().split(/\s+/).filter((w) => !/^(?:at|by|on|in|the)$/.test(w)).every((w) => o.toLowerCase().includes(w)));
+        return {
+          places: (old.places || []).filter((p) => !covered(p, fresh.places)),
+          times: (old.times || []).filter((t) => !covered(t.replace(/^(?:at|by)\s+/i, ''), fresh.times))
+        };
+      }
+
       // Boot
       (async () => {
         if (recordOnOpenMode) {
@@ -4334,6 +4490,7 @@
           await refreshMemoriesFromDb();
           await takeSharedFiles();
           await pullNativeInbox();
+          await refreshEntitiesOnce();
           scheduleMidnightRollover();
           document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
