@@ -373,6 +373,26 @@ final class NativeBridge {
         Reminders.cancel(activity, id);
     }
 
+    /** Whether reminders can ring: exact alarms, notifications, the Reminders category, battery. */
+    @JavascriptInterface
+    public String reminderStatus() {
+        return Reminders.status(activity).toString();
+    }
+
+    /** "alarms", "notifications", "channel" or "app": opens that settings page. */
+    @JavascriptInterface
+    public void openReminderSettings(String what) {
+        main.post(() -> Reminders.openSettings(activity, what == null ? "app" : what));
+    }
+
+    /** A test notification after the given number of seconds, to check reminders ring. */
+    @JavascriptInterface
+    public void testReminder(int seconds) {
+        long at = System.currentTimeMillis() + Math.max(5, seconds) * 1000L;
+        Reminders.schedule(activity, Reminders.TEST_ID, at, "EchoVault test reminder",
+                "If you can see this, reminders work on this phone.");
+    }
+
     // ------------------------------------------------------------------ widget inbox
 
     @JavascriptInterface

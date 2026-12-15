@@ -237,6 +237,7 @@
           <option value="60">🔔 1 hour before</option>
           <option value="1440">🔔 1 day before</option>
           <option value="2880">🔔 2 days before</option>
+          <option value="check">Check phone reminders…</option>
         </select>
 
         <!-- Malaysian model precision: shown only when that model is picked -->
@@ -1015,7 +1016,8 @@
           /\b(?:today|tomorrow|tonight)\s+(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm)?\b/gi,
           /\b(?:next|this)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+(?:at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?|morning|afternoon|evening))?\b/gi,
           /\b(?:on\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+(?:at\s+\d{1,2}(?::\d{2})?(?:\s*(?:am|pm))?|\d{1,2}(?::\d{2})?\s*(?:am|pm))\b/gi,
-          /\bin\s+\d+\s+(?:minute|minutes|min|mins|hour|hours|hr|hrs|day|days)\b/gi,
+          // "in 10 minutes", "in ten minutes", "lagi 10 minit", "dalam masa tiga minit", "10 minit lagi"
+          new RegExp(`\\b(?:(?:in|within|dalam(?:\\s+masa)?|lagi|selepas|lepas|after)\\s+(?:\\d+|${NUM_WORD_RE}|an?|half\\s+an|setengah)\\s+(?:${TIME_UNIT_RE})(?:\\s+(?:lagi|dari\\s+sekarang|from\\s+now))?|(?:\\d+|${NUM_WORD_RE})\\s+(?:${TIME_UNIT_RE})\\s+(?:lagi|dari\\s+sekarang|from\\s+now))\\b`, 'gi'),
           /\b(?:at|by)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi,
           // A bare hour after "at"/"by" ("at 3 check the server"); parseNaturalTimeToDate picks am/pm.
           // Not a time when a unit, count noun or capitalised word follows ("at 5 Jalan Ampang",
@@ -1026,11 +1028,12 @@
           // Bahasa Melayu
           new RegExp(`\\b(?:(?:pagi|petang|malam|tengah\\s*hari)\\s+(?:b?esok|lusa|ni|ini|nanti)|b?esok|lusa|hari\\s+ini|malam\\s+ini|petang\\s+ini|pagi\\s+ini|(?:hari\\s+)?(?:${MALAY_DAY_RE})(?:\\s+(?:depan|ni|ini))?)(?:\\s+(?:pagi|petang|malam|tengah\\s+hari))?(?:\\s+(?:pukul|jam|pkl)\\s+\\d{1,2}(?:[:.]\\d{2})?(?:\\s*(?:am|pm|pagi|petang|malam|tengah\\s+hari))?)?\\b`, 'gi'),
           /\b(?:pukul|jam|pkl)\s+\d{1,2}(?:[:.]\d{2})?(?:\s*(?:am|pm|pagi|petang|malam|tengah\s+hari))?\b/gi,
-          /\bdalam\s+\d+\s+(?:minit|jam|hari)\b/gi,
           /\bminggu\s+depan\b/gi
         ];
+        // Spoken numbers in time phrases become digits ("pukul tiga petang" -> "pukul 3 petang").
+        const rawTimes = numberWordsToDigits(raw);
         for (const re of timePatterns) {
-          const matches = raw.match(re);
+          const matches = rawTimes.match(re);
           // Keep "at"/"by" on a bare hour: "3" alone reads poorly as a pill and is too short for dedupeClean.
           if (matches) times.push(...matches.map((m) => {
             const stripped = m.replace(/^(?:at|by|on)\s+/i, '').trim();
@@ -1049,8 +1052,8 @@
         }
         // A day said apart from its clock time ("besok makan ... jam 8:00 pagi", "tomorrow, lunch
         // with Ali at 1pm") is one moment: merge the first day-only phrase with the first clock-only one.
-        const hasClock = (t) => /\d/.test(t) && !/\b(?:in|dalam)\s+\d/i.test(t);
-        const dayIdx = times.findIndex((t) => !/\d/.test(t) && !/\b(?:minggu|in\s+\d)/i.test(t));
+        const hasClock = (t) => /\d/.test(t) && !relativeKind(t);
+        const dayIdx = times.findIndex((t) => !/\d/.test(t) && !relativeKind(t) && !/\bminggu\b/i.test(t));
         const clockIdx = times.findIndex((t) => hasClock(t) && !new RegExp(`\\b(?:b?esok|lusa|today|tomorrow|tonight|ini|ni|next|this|${MALAY_DAY_RE}|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\\b`, 'i').test(t));
         if (dayIdx !== -1 && clockIdx !== -1) {
           const merged = `${times[dayIdx]} ${times[clockIdx]}`;
@@ -1317,12 +1320,53 @@
       }
 
       // Map Malay time phrases onto the English forms parseNaturalTimeToDate already understands.
+      // Spoken numbers in time phrases: "tiga minit" is 3 minutes, "tiga puluh minit" is 30,
+      // "lima belas" 15, "ten minutes" 10. Only turned into digits next to a time unit or "pukul".
+      const NUM_WORDS = {
+        kosong: 0, satu: 1, dua: 2, tiga: 3, empat: 4, lima: 5, enam: 6, tujuh: 7, lapan: 8, sembilan: 9,
+        sepuluh: 10, sebelas: 11, seratus: 100,
+        zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+        eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17,
+        eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, ninety: 90
+      };
+      const NUM_WORD_RE = `(?:${Object.keys(NUM_WORDS).join('|')})(?:[\\s-]+(?:${Object.keys(NUM_WORDS).join('|')}|belas|puluh))*`;
+      const TIME_UNIT_RE = 'minit|minutes?|mins?|jam|hours?|hrs?|hari|days?';
+      function wordsToNumber(words) {
+        let cur = 0;
+        for (const w of String(words).toLowerCase().split(/[\s-]+/).filter(Boolean)) {
+          if (w === 'belas') cur += 10; // dua belas = 12
+          else if (w === 'puluh') cur *= 10; // tiga puluh = 30
+          else if (w in NUM_WORDS) cur += NUM_WORDS[w];
+        }
+        return cur;
+      }
+      function numberWordsToDigits(t) {
+        return t
+          .replace(new RegExp(`\\b(${NUM_WORD_RE})(?=\\s+(?:${TIME_UNIT_RE})\\b)`, 'gi'), (m) => String(wordsToNumber(m)))
+          .replace(new RegExp(`\\b(pukul|pkl|jam)\\s+(${NUM_WORD_RE})\\b`, 'gi'), (_, w, n) => `${w} ${wordsToNumber(n)}`);
+      }
+      const REL_UNIT_EN = (u) => (/^(?:minit|min)/i.test(u) ? 'minutes' : /^(?:jam|h)/i.test(u) ? 'hours' : 'days');
+      // "lagi 10 minit", "dalam masa 3 minit", "10 minit lagi", "half an hour" -> "in 10 minutes".
+      function normalizeRelativeTime(txt) {
+        let t = numberWordsToDigits(` ${txt} `);
+        t = t.replace(/\b(?:setengah\s+jam|half\s+an?\s+hour)\b/gi, '30 minutes')
+             .replace(/\b(?:an|a)\s+(hour|minute)\b/gi, '1 $1');
+        const unit = `(${TIME_UNIT_RE})`;
+        t = t.replace(new RegExp(`\\b(?:in|within|dalam(?:\\s+masa)?|lagi|selepas|lepas|after)\\s+(\\d+)\\s+${unit}(?:\\s+(?:lagi|dari\\s+sekarang|from\\s+now))?\\b`, 'gi'), (_, n, u) => `in ${n} ${REL_UNIT_EN(u)}`)
+             .replace(new RegExp(`\\b(\\d+)\\s+${unit}\\s+(?:lagi|dari\\s+sekarang|from\\s+now)\\b`, 'gi'), (_, n, u) => `in ${n} ${REL_UNIT_EN(u)}`);
+        return t;
+      }
+      // 'short' for "in N minutes/hours" (rings at that moment), 'days' for "in N days", else null.
+      function relativeKind(timeText) {
+        const t = normalizeRelativeTime(String(timeText || '').toLowerCase());
+        if (/\bin\s+\d+\s+(?:minutes|hours)\b/.test(t)) return 'short';
+        if (/\bin\s+\d+\s+days\b/.test(t)) return 'days';
+        return null;
+      }
+
       function normalizeMalayTime(txt) {
-        let t = ` ${txt} `.replace(/\btengahari\b/g, 'tengah hari');
-        t = t.replace(/\bdalam\s+(\d+)\s+minit\b/g, 'in $1 minutes')
-             .replace(/\bdalam\s+(\d+)\s+jam\b/g, 'in $1 hours')
-             .replace(/\bdalam\s+(\d+)\s+hari\b/g, 'in $1 days')
-             .replace(/\blusa\b/g, 'in 2 days')
+        let t = normalizeRelativeTime(` ${txt} `).replace(/\btengahari\b/g, 'tengah hari');
+        t = t.replace(/\blusa\b/g, 'in 2 days')
              .replace(/\b(pagi|petang|malam|tengah\s*hari)\s+(?:ini|ni|nanti)\b/g, 'today $1')
              .replace(/\bb?esok\b/g, 'tomorrow')
              .replace(/\btoday\s+malam\b/g, 'tonight')
@@ -1486,15 +1530,23 @@
         try { v = parseInt(localStorage.getItem(REMINDER_LEAD_KEY) || '15', 10); } catch (_) {}
         return REMINDER_LEAD_CHOICES.includes(v) ? v : 15;
       }
-      function reminderTimesFor(mem) {
+      // fresh: the note was just transcribed. If its time ("in 3 minutes") came while it was being
+      // transcribed, the reminder rings right away instead of being dropped.
+      function reminderTimesFor(mem, { fresh = false } = {}) {
         const t = ((mem.entities && mem.entities.times) || [])[0] || '';
         if (!t && !mem.eventAt) return null;
-        // Gemini's reading of the event ("2026-12-16T15:00") beats the phrase parser when present.
-        const at = mem.eventAt ? new Date(mem.eventAt) : parseNaturalTimeToDate(t, mem.createdAt || Date.now());
+        const relative = !mem.timeEdited && relativeKind(t) === 'short';
+        // A time set by hand wins. "In 10 minutes" counts from when it was said, so the phrase
+        // parser does it exactly. Otherwise Gemini's reading of the event beats the phrase parser.
+        const at = mem.timeEdited && mem.eventAt ? new Date(mem.eventAt)
+          : relative ? parseNaturalTimeToDate(t, mem.createdAt || Date.now())
+            : mem.eventAt ? new Date(mem.eventAt) : parseNaturalTimeToDate(t, mem.createdAt || Date.now());
         if (!at || isNaN(at.getTime())) return null;
         const now = Date.now();
-        if (at.getTime() <= now + 30000) return null;
-        const relative = /\b(?:in|dalam)\s+\d/i.test(t);
+        if (at.getTime() <= now + 30000) {
+          const late = fresh && now - at.getTime() < 2 * 3600000 && mem.reminderRangLate !== at.getTime();
+          return late ? { at: at.getTime(), fire: now, timeText: t, lead: 0, passed: false, own: false, relative: true, late: true } : null;
+        }
         // This note's own choice, else the main setting.
         const own = REMINDER_LEAD_CHOICES.includes(mem.reminderLeadMin) || mem.reminderLeadMin === 0 ? mem.reminderLeadMin : null;
         const lead = relative ? 0 : (own !== null ? own : reminderLeadMinutes());
@@ -1510,26 +1562,110 @@
         return !!(window.EchoVaultNative && window.EchoVaultNative.scheduleReminder);
       }
 
+      // What the phone says could stop a reminder from ringing (app 0.9+).
+      function reminderStatus() {
+        try {
+          const N = window.EchoVaultNative;
+          return N && N.reminderStatus ? JSON.parse(N.reminderStatus()) : null;
+        } catch (_) {
+          return null;
+        }
+      }
+      function reminderProblems(st = reminderStatus()) {
+        if (!st) return [];
+        const out = [];
+        if (st.permission === false || st.notifications === false) {
+          out.push({ text: 'notifications are off for EchoVault.', fix: 'notifications', label: 'Turn on notifications' });
+        } else if (st.channelOn === false) {
+          out.push({ text: 'the "Reminders" notification category is off.', fix: 'channel', label: 'Turn on Reminders' });
+        }
+        if (st.exact === false) {
+          out.push({ text: 'EchoVault isn\'t allowed to set alarms and reminders, so the phone can delay them.', fix: 'alarms', label: 'Allow alarms and reminders' });
+        }
+        return out;
+      }
+
+      // A plain check of everything that makes a reminder ring, a test button and the recent log.
+      function openReminderCheck() {
+        const N = window.EchoVaultNative;
+        const old = document.getElementById('reminderCheck');
+        if (old) old.remove();
+        const wrap = document.createElement('div');
+        wrap.id = 'reminderCheck';
+        wrap.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
+        const render = () => {
+          const st = reminderStatus();
+          if (!st) {
+            wrap.innerHTML = `<div class="w-full max-w-sm rounded-2xl bg-ev-surface border border-ev-border p-4 space-y-3 text-sm text-ev-text"><p>This version of the app can't check reminders. Install the newest EchoVault app.</p><button type="button" data-close class="w-full py-2 rounded-lg bg-ev-bg border border-ev-border">Close</button></div>`;
+            return;
+          }
+          const row = (ok, text, fix, label) => `<div class="flex items-start gap-2"><span>${ok ? '✅' : '⚠️'}</span><div class="flex-1"><p>${escapeHtml(text)}</p>${!ok && fix ? `<button type="button" data-fix="${fix}" class="mt-1 px-2.5 py-1 rounded-lg bg-ev-emerald/15 text-ev-emerald text-xs font-medium">${escapeHtml(label)}</button>` : ''}</div></div>`;
+          const notifOk = st.permission !== false && st.notifications !== false;
+          wrap.innerHTML = `
+            <div class="w-full max-w-sm max-h-[85vh] overflow-y-auto rounded-2xl bg-ev-surface border border-ev-border p-4 space-y-3 text-sm text-ev-text">
+              <p class="font-semibold">Phone reminders</p>
+              ${row(notifOk, notifOk ? 'Notifications are on for EchoVault.' : 'Notifications are off for EchoVault, so reminders can\'t show.', 'notifications', 'Turn on notifications')}
+              ${row(st.channelOn !== false, st.channelOn !== false ? 'The "Reminders" notification category is on.' : 'The "Reminders" notification category is off.', 'channel', 'Turn on Reminders')}
+              ${row(st.exact !== false, st.exact !== false ? 'Alarms and reminders are allowed, so reminders ring on time.' : 'Alarms and reminders aren\'t allowed, so the phone can delay reminders by several minutes.', 'alarms', 'Allow alarms and reminders')}
+              ${row(true, st.batteryUnrestricted ? 'Battery use is Unrestricted.' : 'Battery use is Optimized. Reminders still ring; Unrestricted is only needed if they come late.', null, null)}
+              <p class="text-xs text-ev-muted">${st.pending} reminder${st.pending === 1 ? '' : 's'} waiting on this phone.</p>
+              <button type="button" data-test class="w-full py-2 rounded-lg bg-ev-emerald text-ev-bg font-semibold">Send a test reminder in 1 minute</button>
+              <details class="text-xs"><summary class="text-ev-muted cursor-pointer">Recent reminder activity</summary>
+                <pre class="mt-2 whitespace-pre-wrap break-words text-[11px] text-ev-muted bg-ev-bg rounded-lg p-2 max-h-48 overflow-y-auto">${escapeHtml(st.log || 'Nothing yet.')}</pre>
+                <button type="button" data-copy class="mt-1 px-2.5 py-1 rounded-lg bg-ev-bg border border-ev-border">Copy</button>
+              </details>
+              <button type="button" data-close class="w-full py-2 rounded-lg bg-ev-bg border border-ev-border">Close</button>
+            </div>`;
+        };
+        render();
+        document.body.appendChild(wrap);
+        // Coming back from the phone's settings: show the new state.
+        const onVis = () => { if (document.visibilityState === 'visible' && document.body.contains(wrap)) render(); };
+        document.addEventListener('visibilitychange', onVis);
+        const close = () => { wrap.remove(); document.removeEventListener('visibilitychange', onVis); };
+        wrap.addEventListener('click', (e) => {
+          if (e.target === wrap || e.target.closest('[data-close]')) return close();
+          const fix = e.target.closest('[data-fix]');
+          if (fix && N.openReminderSettings) return N.openReminderSettings(fix.dataset.fix);
+          if (e.target.closest('[data-test]') && N.testReminder) {
+            N.testReminder(60);
+            showNotice('Test reminder set for 1 minute from now. You can lock the phone.', 6000);
+            return render();
+          }
+          if (e.target.closest('[data-copy]')) {
+            const st = reminderStatus();
+            const text = JSON.stringify({ ...st, log: undefined }) + '\n' + ((st && st.log) || '');
+            (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => showNotice('Copied', 1500), () => {});
+          }
+        });
+      }
+
       // Sets, moves or clears the phone reminder for one note to match its current text.
       // Returns true when the note changed (so the caller saves it).
-      function syncPhoneReminder(mem, { announce = false } = {}) {
+      function syncPhoneReminder(mem, { announce = false, fresh = false, edited = false } = {}) {
         if (!canSetPhoneReminders() || !mem) return false;
         const N = window.EchoVaultNative;
-        let want = mem.doneAt || mem.reminderOff ? null : reminderTimesFor(mem);
+        const off = Boolean(mem.doneAt || mem.reminderOff);
+        let want = off ? null : reminderTimesFor(mem, { fresh });
         // The main 🔔 setting is the default for new notes: a note keeps the lead it got when its
         // reminder was first set, so changing the setting later doesn't move it.
         if (want && !want.relative && !want.own) {
           mem.reminderLeadMin = want.lead;
-          want = reminderTimesFor(mem);
+          want = reminderTimesFor(mem, { fresh });
         }
         if (!want) {
-          if (mem.reminderFireAt) {
+          if (!mem.reminderFireAt) return false;
+          const hasTime = Boolean(mem.eventAt || ((mem.entities && mem.entities.times) || [])[0]);
+          // Only take a reminder off the phone when it was turned off, done, edited or lost its
+          // time. One whose time has just come is left alone, so it still rings.
+          if (off || edited || !hasTime) {
             try { N.cancelReminder(mem.id); } catch (_) {}
-            delete mem.reminderAt;
-            delete mem.reminderFireAt;
-            return true;
+          } else if (mem.reminderFireAt > Date.now()) {
+            return false;
           }
-          return false;
+          delete mem.reminderAt;
+          delete mem.reminderFireAt;
+          return true;
         }
         mem.reminderLead = want.lead;
         mem.reminderLeadPassed = want.passed;
@@ -1546,9 +1682,20 @@
         }
         mem.reminderAt = want.at;
         mem.reminderFireAt = want.fire;
+        if (want.late) {
+          mem.reminderRangLate = want.at;
+          const atText = new Date(want.at).toLocaleString([], { hour: 'numeric', minute: '2-digit' });
+          showNotice(`The note's time (${atText}) came while it was being transcribed, so the reminder rang now.`, 7000);
+          return true;
+        }
         if (announce) {
           const fireText = new Date(want.fire).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-          showNotice(`Reminder set for ${fireText} (${want.passed ? `${leadLabel(want.lead)} had already passed, so at the time` : leadLabel(want.lead)})`, 5000);
+          const problem = reminderProblems()[0];
+          if (problem) {
+            showNotice(`Reminder set for ${fireText}, but it may not ring: ${problem.text} Open 🔔 › Check reminders to fix it.`, 9000);
+          } else {
+            showNotice(`Reminder set for ${fireText} (${want.passed ? `${leadLabel(want.lead)} had already passed, so at the time` : leadLabel(want.lead)})`, 5000);
+          }
         }
         return true;
       }
@@ -2149,7 +2296,7 @@
           syncState: 'local'
         };
 
-        if (tier !== 'queued') syncPhoneReminder(memory, { announce: true });
+        if (tier !== 'queued') syncPhoneReminder(memory, { announce: true, fresh: true });
 
         // 1. Immediately commit to IndexedDB (non-blocking capture)
         await dbApi.put(memory);
@@ -2191,14 +2338,18 @@
         wrap.innerHTML = `
           <div class="w-full max-w-sm rounded-2xl bg-ev-surface border border-ev-border p-3 space-y-1">
             <p class="px-3 pt-1 pb-2 text-xs text-ev-muted">Reminder for ${escapeHtml(evText || 'this note')}${mem.reminderOff ? ' (off now)' : ''}</p>
+            <button type="button" data-time class="w-full text-left px-3 py-2 rounded-lg text-sm font-medium text-ev-amber hover:bg-ev-surfaceHover">⏰ Change date and time…</button>
             ${opt('main', `Default for new notes (${leadLabel(mainLead)})`, false)}
             ${[0, ...REMINDER_LEAD_CHOICES].map((m) => opt(m, m ? leadLabel(m) : 'At the time', !mem.reminderOff && own === m)).join('')}
             ${opt('off', 'Turn off this reminder', !!mem.reminderOff)}
+            <button type="button" data-check class="w-full text-left px-3 py-2 rounded-lg text-sm text-ev-muted hover:bg-ev-surfaceHover">Check phone reminders…</button>
             <p class="px-3 pt-2 text-[11px] text-ev-muted">If the time you pick has already passed, the reminder comes at the event time.</p>
           </div>`;
         document.body.appendChild(wrap);
         wrap.addEventListener('click', async (e) => {
           if (e.target === wrap) return wrap.remove();
+          if (e.target.closest('[data-time]')) { wrap.remove(); return openTimeEditor(id); }
+          if (e.target.closest('[data-check]')) { wrap.remove(); return openReminderCheck(); }
           const b = e.target.closest('[data-lead]');
           if (!b) return;
           wrap.remove();
@@ -2220,32 +2371,85 @@
         });
       }
 
-      // Opens the phone's date and time picker to correct when a note's event is.
-      function pickEventTime(id, current) {
+      // Change when a note's event is: a date and a time box, or "in 5 minutes" and the like.
+      // (v0.8 opened a hidden picker, which the Android app closed before the time could be saved.)
+      async function openTimeEditor(id) {
+        const mem = await dbApi.get(id);
+        if (!mem) return;
+        const old = document.getElementById('timeEditor');
+        if (old) old.remove();
         const pad = (n) => String(n).padStart(2, '0');
-        const d = current && !isNaN(current.getTime()) ? current : new Date();
-        const input = document.createElement('input');
-        input.type = 'datetime-local';
-        input.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-        input.style.cssText = 'position:fixed;left:50%;top:50%;opacity:0;width:1px;height:1px;';
-        document.body.appendChild(input);
-        const done = () => setTimeout(() => input.remove(), 500);
-        input.addEventListener('change', async () => {
-          const m = input.value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
-          done();
-          if (!m) return;
-          const at = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
-          const mem = await dbApi.get(id);
-          if (!mem || isNaN(at.getTime())) return;
-          mem.eventAt = at.getTime();
-          delete mem.reminderOff;
-          syncPhoneReminder(mem, { announce: true });
-          await dbApi.put(mem);
+        const t0 = ((mem.entities && mem.entities.times) || [])[0] || '';
+        let cur = mem.eventAt ? new Date(mem.eventAt) : (t0 ? parseNaturalTimeToDate(t0, mem.createdAt || Date.now()) : null);
+        if (!cur || isNaN(cur.getTime())) cur = new Date(Date.now() + 3600000);
+        const dateVal = `${cur.getFullYear()}-${pad(cur.getMonth() + 1)}-${pad(cur.getDate())}`;
+        const timeVal = `${pad(cur.getHours())}:${pad(cur.getMinutes())}`;
+        const quick = [5, 10, 15, 30, 60];
+        const wrap = document.createElement('div');
+        wrap.id = 'timeEditor';
+        wrap.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
+        wrap.innerHTML = `
+          <div class="w-full max-w-sm rounded-2xl bg-ev-surface border border-ev-border p-4 space-y-3 text-sm text-ev-text">
+            <p class="font-semibold">When is this?</p>
+            <p class="text-xs text-ev-muted">${escapeHtml(((mem.transcript || '').replace(/\s+/g, ' ').trim()).slice(0, 90))}</p>
+            <p class="text-xs text-ev-muted">Remind me from now:</p>
+            <div class="flex flex-wrap gap-1.5">${quick.map((m) => `<button type="button" data-in="${m}" class="px-3 py-1.5 rounded-lg bg-ev-amber/15 text-ev-amber text-xs font-medium">In ${m === 60 ? '1 hour' : `${m} min`}</button>`).join('')}</div>
+            <p class="text-xs text-ev-muted pt-1">Or pick a date and time:</p>
+            <div class="flex gap-2">
+              <input type="date" id="teDate" value="${dateVal}" class="flex-1 min-w-0 rounded-lg bg-ev-bg border border-ev-border px-2 py-2 text-ev-text">
+              <input type="time" id="teTime" value="${timeVal}" class="w-28 rounded-lg bg-ev-bg border border-ev-border px-2 py-2 text-ev-text">
+            </div>
+            <div class="flex gap-2 pt-1">
+              <button type="button" data-close class="flex-1 py-2 rounded-lg bg-ev-bg border border-ev-border">Cancel</button>
+              <button type="button" data-save class="flex-1 py-2 rounded-lg bg-ev-emerald text-ev-bg font-semibold">Save</button>
+            </div>
+          </div>`;
+        document.body.appendChild(wrap);
+        const apply = async (at, exact) => {
+          const fresh = await dbApi.get(id);
+          if (!fresh || isNaN(at.getTime())) return;
+          if (at.getTime() <= Date.now()) {
+            showNotice('That time has already passed. Pick a later one.', 4000);
+            return;
+          }
+          wrap.remove();
+          fresh.eventAt = at.getTime();
+          fresh.timeEdited = true;
+          delete fresh.reminderOff;
+          delete fresh.reminderRangLate;
+          if (exact) fresh.reminderLeadMin = 0; // "in 5 minutes" rings at that moment
+          fresh.entities = fresh.entities || { places: [], times: [], contacts: [], keywords: [] };
+          if (!(fresh.entities.times || []).length) {
+            fresh.entities.times = [at.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })];
+          }
+          const hadAlarm = Boolean(fresh.reminderFireAt);
+          syncPhoneReminder(fresh, { edited: true });
+          await dbApi.put(fresh);
           await refreshMemoriesFromDb();
-          showNotice(`Event set for ${at.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, 4000);
+          const atText = at.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+          if (!canSetPhoneReminders()) {
+            showNotice(`Time set to ${atText}`, 4000);
+          } else if (fresh.reminderFireAt) {
+            const fireText = new Date(fresh.reminderFireAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+            const problem = reminderProblems()[0];
+            showNotice(problem
+              ? `Time set to ${atText}. Reminder at ${fireText}, but it may not ring: ${problem.text} Open 🔔 › Check reminders to fix it.`
+              : `Time set to ${atText}. Reminder at ${fireText}${fresh.reminderLead ? ` (${leadLabel(fresh.reminderLead)})` : ''}.`, 6000);
+          } else {
+            showNotice(`Time set to ${atText}${hadAlarm ? '. Its old reminder is off.' : ''}`, 4000);
+          }
+        };
+        wrap.addEventListener('click', (e) => {
+          if (e.target === wrap || e.target.closest('[data-close]')) return wrap.remove();
+          const q = e.target.closest('[data-in]');
+          if (q) return apply(new Date(Date.now() + Number(q.dataset.in) * 60000), true);
+          if (e.target.closest('[data-save]')) {
+            const d = wrap.querySelector('#teDate').value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            const tm = wrap.querySelector('#teTime').value.match(/^(\d{2}):(\d{2})/);
+            if (!d || !tm) return showNotice('Pick both a date and a time.', 3000);
+            apply(new Date(+d[1], +d[2] - 1, +d[3], +tm[1], +tm[2]), false);
+          }
         });
-        input.addEventListener('blur', done);
-        try { input.showPicker(); } catch (_) { input.focus(); input.click(); }
       }
 
       function openActionToast(memory) {
@@ -2408,6 +2612,16 @@
           closeCardMenus();
           deleteMemoryWithUndo(memory.id);
         });
+        const timeItem = document.createElement('button');
+        timeItem.type = 'button';
+        timeItem.setAttribute('role', 'menuitem');
+        timeItem.className = deleteItem.className;
+        timeItem.textContent = '⏰ Set date and time';
+        timeItem.addEventListener('click', () => {
+          closeCardMenus();
+          openTimeEditor(memory.id);
+        });
+        menu.appendChild(timeItem);
         menu.appendChild(deleteItem);
         menuBtn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -2458,8 +2672,8 @@
             const whenText = when && !isNaN(when.getTime())
               ? when.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
               : '';
-            const label = whenText && whenText.toLowerCase() !== t.toLowerCase() ? `⏰ ${t} · ${whenText} ✎` : `⏰ ${t} ✎`;
-            tagsRow.appendChild(makeTagPill(label, 'bg-ev-amber/15 text-ev-amber', () => pickEventTime(memory.id, when)));
+            const label = whenText && whenText.toLowerCase() !== t.toLowerCase() ? `⏰ ${t} · ${whenText} · ✎ change` : `⏰ ${t} · ✎ change`;
+            tagsRow.appendChild(makeTagPill(label, 'bg-ev-amber/15 text-ev-amber', () => openTimeEditor(memory.id)));
           } else {
             tagsRow.appendChild(makeTagPill(`⏰ ${t}`, 'bg-ev-amber/15 text-ev-amber', () => openRecallDrawer(t, `Time: ${t}`)));
           }
@@ -3879,6 +4093,7 @@
           '1. transcript: write exactly what is said, word for word, in the language each part was spoken. Do not translate, summarise or add anything. Leave out filler sounds like "uh" and "erm". Use normal punctuation and capitals.',
           '2. places: every place where something happens or that someone goes to: venues, buildings, schools, areas or cities, each as one full name with normal capitals (for example "Mid Valley", "Bangsar South", "KLCC", "SMK Sri Aman"). Leave out where a person is from ("I am from Malaysia"). Empty list if none.',
           `3. event: if the note mentions something happening at a time or a reminder, the main one: a short title, its start as local date and time "YYYY-MM-DDTHH:MM", and its place if any. The note was recorded on ${weekday} ${localIso} (${zone}); work out words like "tomorrow", "esok", "Friday" or "in 10 minutes" from that. Between midnight and 4 AM, people say "tomorrow" for the day that has just started, so a note at 00:30 on Wednesday about "tomorrow at 7 PM" means Wednesday 19:00. A time with no am/pm said is usually daytime (3 means 3 PM, 9 means 9 AM). If no time is mentioned, give an empty title and start.`,
+          'Numbers: write each number exactly as said. In Malay, "tiga" is 3 and "tiga puluh" is 30, "sepuluh" is 10, "lima belas" is 15, "dua puluh" is 20, "setengah jam" is half an hour. So "dalam masa tiga minit" is "dalam masa 3 minit", never 30. Listen for "puluh" before writing a multiple of ten. For "in N minutes", "lagi N minit" or "N minit lagi", the start is the recording time plus N minutes.',
           '4. language: "ms", "en" or "mixed".',
           'If nothing is said, give an empty transcript.'
         ].join('\n');
@@ -4024,7 +4239,7 @@
           if (ev.place && !ents.places.some((p) => p.toLowerCase() === String(ev.place).toLowerCase())) ents.places.push(String(ev.place).trim());
         }
         mem.entities = ents;
-        syncPhoneReminder(mem, { announce: true });
+        syncPhoneReminder(mem, { announce: true, fresh: true });
         await dbApi.put(mem);
       }
 
@@ -4156,7 +4371,7 @@
             : '');
         delete mem.noSpeech;
         mem.entities = extractEntities(text);
-        syncPhoneReminder(mem, { announce: true });
+        syncPhoneReminder(mem, { announce: true, fresh: true });
         await dbApi.put(mem);
       }
 
@@ -4784,6 +4999,11 @@
           leadSel.classList.remove('hidden');
           leadSel.value = String(reminderLeadMinutes());
           leadSel.addEventListener('change', async () => {
+            if (leadSel.value === 'check') {
+              leadSel.value = String(reminderLeadMinutes());
+              openReminderCheck();
+              return;
+            }
             // Notes that already have a reminder keep it: pin them to the old default first.
             const oldLead = reminderLeadMinutes();
             const all = await dbApi.getAll();
