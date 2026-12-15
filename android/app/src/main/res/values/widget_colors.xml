@@ -11,4 +11,11 @@
     <color name="w_error">#FFBA1A1A</color>
     <color name="w_on_error">#FFFFFFFF</color>
     <dimen name="w_radius">24dp</dimen>
+    <!-- v0.16: the widget is always EchoVault green (the Gemini light's green) with a white mic,
+         in light and dark mode alike; red while it records. Not overridden in values-night/v31. -->
+    <color name="w_brand">#FF148038</color>
+    <color name="w_brand_icon_bg">#2EFFFFFF</color>
+    <color name="w_rec">#FFB3261E</color>
+    <color name="w_rec_icon_bg">#33FFFFFF</color>
+    <color name="w_on_brand">#FFFFFFFF</color>
 </resources>
