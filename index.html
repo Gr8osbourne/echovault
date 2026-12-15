@@ -3106,7 +3106,7 @@
       }
 
       function renderAgenda() {
-        el.notesSubtitle.textContent = 'Notes that mention a time, ordered by when it happens. Tap a note's time to change it.';
+        el.notesSubtitle.textContent = 'Notes that mention a time, ordered by when it happens. Tap the time on a note to change it.';
         const dated = state.memories
           .map((m) => ({ memory: m, when: memoryEventDate(m) }))
           .filter((x) => x.when);

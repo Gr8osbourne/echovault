@@ -33,6 +33,24 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
+      - name: Check the app's scripts load
+        # v0.12 shipped with a broken quote that stopped every button. Fail the build instead.
+        run: |
+          python3 - <<'PY'
+          import re, subprocess, sys, tempfile, os
+          s = open('index.html', encoding='utf-8').read()
+          blocks = re.findall(r'<script(?![^>]*src)[^>]*>(.*?)</script>', s, re.S)
+          bad = 0
+          for i, b in enumerate(blocks):
+              f = os.path.join(tempfile.gettempdir(), f'ev_script_{i}.js')
+              open(f, 'w', encoding='utf-8').write(b)
+              r = subprocess.run(['node', '--check', f], capture_output=True, text=True)
+              if r.returncode:
+                  bad += 1
+                  print(r.stderr)
+          print(f'{len(blocks)} scripts checked, {bad} broken')
+          sys.exit(1 if bad else 0)
+          PY
       # One fixed signing key for every build, so a new version installs over the old one.
       # Android refuses an update signed with another key, and the only way round that is
       # uninstalling, which deletes the notes. The key is never committed to this public repo:
