@@ -175,8 +175,7 @@
         <div class="w-2.5 h-2.5 rounded-full bg-ev-emerald shadow-[0_0_10px_#34D399]" id="statusDot" title="Local IndexedDB Ready"></div>
         <div class="flex items-baseline gap-2">
           <span class="font-semibold tracking-tight text-base text-ev-text">EchoVault</span>
-          <span id="appVersionTag" class="hidden font-mono text-[10px] text-ev-muted"></span>
-          <span class="font-mono text-[11px] px-1.5 py-0.5 rounded bg-ev-surface border border-ev-border text-ev-muted">v2.1</span>
+          <span id="appVersionTag" class="font-mono text-[11px] px-1.5 py-0.5 rounded bg-ev-surface border border-ev-border text-ev-muted">v2.1</span>
         </div>
         <span id="memoryCountBadge" class="font-mono text-[11px] px-2 py-0.5 rounded-full bg-ev-surface border border-ev-border text-ev-muted">
           0 memories
@@ -5293,12 +5292,12 @@
         });
       }
 
-      // In the Android app, show its version next to the title ("v0.2"), so it's clear which
-      // test build is on the phone.
+      // One version next to the title: in the Android app it's the app's own ("v0.10"), so it's
+      // clear which test build is on the phone; in a browser it stays the web app's "v2.1".
       try {
         const v = window.EchoVaultNative && window.EchoVaultNative.appVersion ? window.EchoVaultNative.appVersion() : '';
         const tag = document.getElementById('appVersionTag');
-        if (v && tag) { tag.textContent = `v${v}`; tag.classList.remove('hidden'); }
+        if (v && tag) { tag.textContent = `v${v}`; tag.title = 'EchoVault app version'; }
       } catch (_) {}
 
       // When the place and time reading improves, read existing notes again once, so a note like
