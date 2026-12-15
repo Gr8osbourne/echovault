@@ -204,6 +204,8 @@
       #orbPulseInner { width: 6.5rem !important; height: 6.5rem !important; }
       #liveTranscriptBox, #quickTextForm { margin-top: 0.75rem; }
     }
+  /* v0.15: a pop-up never runs off the screen; its card scrolls inside instead. */
+  .ev-modal > div { max-height: calc(100dvh - 2rem); overflow-y: auto; overscroll-behavior: contain; }
 </style>
   <script>
     // Material 3 colours: light or dark, and in the Android app (Android 12+) the colours the
@@ -381,7 +383,8 @@
     id="undoToast"
     role="status"
     aria-live="polite"
-    class="hidden fixed bottom-24 inset-x-4 mx-auto z-[60] max-w-sm items-center gap-3 px-4 py-2.5 rounded-xl bg-ev-surface border border-ev-border shadow-2xl text-sm"
+    style="bottom: calc(var(--ev-tabbar-h, 80px) + 12px);"
+    class="hidden fixed inset-x-4 mx-auto z-[60] max-w-sm items-center gap-3 px-4 py-2.5 rounded-xl bg-ev-surface border border-ev-border shadow-2xl text-sm"
   >
     <span id="undoToastMsg" class="flex-1 min-w-0 truncate text-ev-text"></span>
     <button id="undoToastBtn" type="button" class="shrink-0 px-2 py-1 rounded-lg font-semibold text-ev-cyan hover:bg-ev-cyan/10 transition">Undo</button>
@@ -391,10 +394,14 @@
   <!-- Centred with inset-x + mx-auto, not translate: the slideUp animation sets `transform` and would
        cancel a -translate-x-1/2, pushing the toast half off-screen. z-[45] keeps it above the
        Recall/Notes drawers (z-40) and below the Memory Web modal (z-50). -->
+  <div id="toastScrim" class="hidden fixed inset-0 z-[44] bg-black/50" aria-hidden="true"></div>
   <div
     id="actionToast"
-    class="hidden fixed bottom-20 inset-x-3 mx-auto z-[45] max-w-lg max-h-[calc(100dvh-6rem)] overflow-y-auto rounded-2xl bg-ev-surfaceHighest shadow-2xl p-4 drawer-enter"
+    class="hidden fixed inset-x-0 bottom-0 mx-auto z-[45] max-w-xl max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-[28px] bg-ev-surfaceHighest shadow-2xl px-4 pb-5 drawer-enter"
   >
+    <!-- v0.15: a Material bottom sheet. It covers the tab bar completely, over a dim backdrop;
+         ✕, Back, a tap on the backdrop or a swipe down closes it. -->
+    <div id="toastHandle" class="-mx-4 pt-3 pb-2 flex justify-center cursor-grab touch-none" aria-hidden="true"><span class="block h-1 w-8 rounded-full bg-ev-muted/40"></span></div>
     <!-- v0.12 lighter Saved card: the note, its place and time, one main button. Navigate opens the
          app you picked once (Maps or Waze); WhatsApp and calendar live in the ⋯ menu. -->
     <div class="relative flex items-start justify-between gap-2 mb-3">
@@ -607,8 +614,8 @@
   </div>
 
   <!-- ==================== 5b. NOTES DRAWER: TIMELINE + AGENDA ==================== -->
-  <div id="notesDrawer" class="hidden fixed inset-0 z-40 flex flex-col justify-end sm:justify-center sm:items-center bg-black/70 backdrop-blur-sm">
-    <div class="w-full sm:max-w-2xl h-[88dvh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-ev-bg border border-ev-border shadow-2xl drawer-enter overflow-hidden">
+  <div id="notesDrawer" style="padding-bottom: var(--ev-tabbar-h, 0px);" class="hidden fixed inset-0 z-40 flex flex-col justify-end sm:justify-center sm:items-center bg-black/70 backdrop-blur-sm">
+    <div class="w-full sm:max-w-2xl h-[88dvh] max-h-full flex flex-col rounded-t-2xl sm:rounded-2xl bg-ev-bg border border-ev-border shadow-2xl drawer-enter overflow-hidden">
       <div class="shrink-0 px-4 py-3 border-b border-ev-border bg-ev-surface/80 flex items-center justify-between gap-3">
         <div class="flex items-center gap-1 p-1 rounded-xl bg-ev-bg border border-ev-border" role="tablist">
           <button id="notesTabToday" type="button" role="tab" class="notes-tab px-3 py-1.5 rounded-lg text-xs font-medium transition">Today</button>
@@ -958,7 +965,13 @@
       // Capitalised words after "in"/"from" that are not places.
       const ORIGIN_LEAD_RE = /\b(?:am|'m|is|are|was|were|we're|they're|he's|she's|come|comes|came|originally|asal|saya|aku|kami|kita|dia|orang)\s*$/i;
       // True when a place is only named as where someone comes from ("I am from Malaysia").
+      // A country on its own ("I'm in Malaysia") is where someone is, not a place to go or navigate to.
+      const COUNTRY_ONLY_RE = /^(?:Malaysia|Indonesia|Thailand|Brunei|Philippines|Vietnam|Viet Nam|Cambodia|Laos|Myanmar|China|Japan|Korea|South Korea|India|Pakistan|Bangladesh|Australia|New Zealand|Saudi Arabia|Arab Saudi|UAE|United Arab Emirates|Turkey|Turkiye|United Kingdom|UK|England|USA|US|America|United States|Canada|Germany|France|Italy|Spain|Netherlands|Switzerland|Egypt|Qatar|Oman|Jordan|Taiwan)$/i;
+      function countryOnlyPlace(place) {
+        return COUNTRY_ONLY_RE.test(String(place || '').replace(/^the\s+/i, '').replace(/[.,!?]+$/, '').trim());
+      }
       function originOnlyPlace(text, place) {
+        if (countryOnlyPlace(place)) return true;
         const esc = place.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const all = [...String(text).matchAll(new RegExp(`(\\S+\\s+)?(\\S+)\\s+${esc}\\b`, 'gi'))];
         if (!all.length) return false;
@@ -1138,7 +1151,7 @@
         }
 
         // Keep "Bangsar South" over "Bangsar" when both were found.
-        const cleanPlaces = dedupeClean(places).filter((p, i, all) =>
+        const cleanPlaces = dedupeClean(places).filter((p, i, all) => !countryOnlyPlace(p) &&
           !all.some((o, j) => j !== i && o.length > p.length && o.toLowerCase().split(/\s+/).join(' ').includes(p.toLowerCase())));
         const cleanTimes = dedupeClean(times);
         const cleanContacts = dedupeClean(contacts);
@@ -1336,7 +1349,7 @@
         try { cur = localStorage.getItem(NAV_APP_KEY) || ''; } catch (_) {}
         const wrap = document.createElement('div');
         wrap.id = 'navChooser';
-        wrap.className = 'fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/50 p-3';
+        wrap.className = 'ev-modal fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/50 p-3';
         const btn = (app, label) => `<button type="button" data-app="${app}" class="w-full px-4 py-3 rounded-full text-sm font-medium ${cur === app ? 'bg-ev-cyan text-ev-onPrimary' : 'bg-ev-secondaryContainer text-ev-onSecondaryContainer'} transition">${label}</button>`;
         wrap.innerHTML = `<div class="w-full max-w-sm rounded-2xl bg-ev-surfaceHighest p-5 space-y-3 shadow-2xl">
           <h3 class="text-base font-semibold text-ev-text">Navigate with</h3>
@@ -1635,7 +1648,7 @@
         if (old) old.remove();
         const wrap = document.createElement('div');
         wrap.id = 'reminderCheck';
-        wrap.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
+        wrap.className = 'ev-modal fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
         const render = () => {
           const st = reminderStatus();
           if (!st) {
@@ -2382,7 +2395,7 @@
         const opt = (val, label, on) => `<button type="button" data-lead="${val}" class="w-full text-left px-3 py-2 rounded-lg text-sm ${on ? 'bg-ev-emerald/15 text-ev-emerald' : 'text-ev-text hover:bg-ev-surfaceHover'}">${label}</button>`;
         const wrap = document.createElement('div');
         wrap.id = 'reminderMenu';
-        wrap.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
+        wrap.className = 'ev-modal fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
         wrap.innerHTML = `
           <div class="w-full max-w-sm rounded-2xl bg-ev-surface border border-ev-border p-3 space-y-1">
             <p class="px-3 pt-1 pb-2 text-xs text-ev-muted">Reminder for ${escapeHtml(evText || 'this note')}${mem.reminderOff ? ' (off now)' : ''}</p>
@@ -2435,7 +2448,7 @@
         const quick = [5, 10, 15, 30, 60];
         const wrap = document.createElement('div');
         wrap.id = 'timeEditor';
-        wrap.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
+        wrap.className = 'ev-modal fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
         wrap.innerHTML = `
           <div class="w-full max-w-sm rounded-2xl bg-ev-surface border border-ev-border p-4 space-y-3 text-sm text-ev-text">
             <p class="font-semibold">When is this?</p>
@@ -4172,7 +4185,7 @@
         const prompt = [
           'This is a short voice note from a person in Malaysia. They may speak Malay, English, or both mixed together.',
           '1. transcript: write exactly what is said, word for word, in the language each part was spoken. Do not translate, summarise or add anything. Leave out filler sounds like "uh" and "erm". Use normal punctuation and capitals.',
-          '2. places: every place where something happens or that someone goes to: venues, buildings, schools, areas or cities, each as one full name with normal capitals (for example "Mid Valley", "Bangsar South", "KLCC", "SMK Sri Aman"). Leave out where a person is from ("I am from Malaysia"). Empty list if none.',
+          '2. places: every place where something happens or that someone goes to: venues, buildings, schools, areas or cities, each as one full name with normal capitals (for example "Mid Valley", "Bangsar South", "KLCC", "SMK Sri Aman"). Leave out where a person is from ("I am from Malaysia") and a country on its own ("I am in Malaysia"). Empty list if none.',
           `3. event: if the note mentions something happening at a time or a reminder, the main one: a short title, its start as local date and time "YYYY-MM-DDTHH:MM", and its place if any. The note was recorded on ${weekday} ${localIso} (${zone}); work out words like "tomorrow", "esok", "Friday" or "in 10 minutes" from that. Between midnight and 4 AM, people say "tomorrow" for the day that has just started, so a note at 00:30 on Wednesday about "tomorrow at 7 PM" means Wednesday 19:00. A time with no am/pm said is usually daytime (3 means 3 PM, 9 means 9 AM). If no time is mentioned, give an empty title and start.`,
           'Numbers: write each number exactly as said. In Malay, "tiga" is 3 and "tiga puluh" is 30, "sepuluh" is 10, "lima belas" is 15, "dua puluh" is 20, "setengah jam" is half an hour. So "dalam masa tiga minit" is "dalam masa 3 minit", never 30. Listen for "puluh" before writing a multiple of ten. For "in N minutes", "lagi N minit" or "N minit lagi", the start is the recording time plus N minutes.',
           '4. language: "ms", "en" or "mixed".',
@@ -4347,7 +4360,7 @@
         if (old) old.remove();
         const wrap = document.createElement('div');
         wrap.id = 'geminiSettings';
-        wrap.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
+        wrap.className = 'ev-modal fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
         const hasKey = !!geminiKey();
         wrap.innerHTML = `
           <div class="w-full max-w-md rounded-2xl bg-ev-surface border border-ev-border p-4 space-y-3 select-text">
@@ -5210,6 +5223,41 @@
       });
 
       // Toast actions
+      // The Saved card is a bottom sheet: its backdrop follows it, whatever hides it.
+      const toastScrim = document.getElementById('toastScrim');
+      new MutationObserver(() => {
+        const open = !el.actionToast.classList.contains('hidden');
+        toastScrim.classList.toggle('hidden', !open);
+        if (open) { el.actionToast.style.transform = ''; el.actionToast.scrollTop = 0; }
+      }).observe(el.actionToast, { attributes: true, attributeFilter: ['class'] });
+      toastScrim.addEventListener('click', () => closeToast());
+      // Swipe the sheet down by its handle (or anywhere when it is scrolled to the top) to close it.
+      let toastDrag = null;
+      el.actionToast.addEventListener('touchstart', (e) => {
+        if (e.target.closest('input, textarea, #toastMenu')) return;
+        if (el.actionToast.scrollTop > 0 && !e.target.closest('#toastHandle')) return;
+        toastDrag = { y: e.touches[0].clientY, dy: 0 };
+      }, { passive: true });
+      el.actionToast.addEventListener('touchmove', (e) => {
+        if (!toastDrag) return;
+        toastDrag.dy = Math.max(0, e.touches[0].clientY - toastDrag.y);
+        el.actionToast.style.transform = toastDrag.dy ? `translateY(${toastDrag.dy}px)` : '';
+      }, { passive: true });
+      el.actionToast.addEventListener('touchend', () => {
+        if (!toastDrag) return;
+        const far = toastDrag.dy > 90;
+        toastDrag = null;
+        el.actionToast.style.transform = '';
+        if (far) closeToast();
+      });
+      // Height of the Capture/Memories bar, for what sits above it (Memories sheet, undo snackbar).
+      function measureTabBar() {
+        const bar = document.getElementById('tabBar');
+        if (bar && bar.offsetHeight) document.documentElement.style.setProperty('--ev-tabbar-h', `${bar.offsetHeight}px`);
+      }
+      measureTabBar();
+      window.addEventListener('resize', measureTabBar);
+      if (window.ResizeObserver) new ResizeObserver(measureTabBar).observe(document.getElementById('tabBar'));
       async function closeToast() {
         el.toastMenu.classList.add('hidden');
         el.actionToast.classList.add('hidden');
@@ -5524,7 +5572,7 @@
       // When the place and time reading improves, read existing notes again once, so a note like
       // "meeting in Mid Valley at 3 p.m." gets its place, and (in the Android app) its reminder.
       // A place or time typed in Verify / Edit stays: only the extracted ones are refreshed.
-      const ENTITY_VERSION = 3;
+      const ENTITY_VERSION = 4; // 4: a country on its own is no longer a place
       // Reads places, times and topics again with the current rules, keeping a place or time that
       // was typed in by hand (one the new reading doesn't already cover).
       function rereadEntities(mem) {

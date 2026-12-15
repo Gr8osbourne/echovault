@@ -51,6 +51,12 @@ jobs:
           print(f'{len(blocks)} scripts checked, {bad} broken')
           sys.exit(1 if bad else 0)
           PY
+
+      - name: Test place tags
+        # A country on its own ("I'm in Malaysia") must not become a place to navigate to.
+        run: |
+          mkdir -p /tmp/evtest && cd /tmp/evtest && npm init -y >/dev/null && npm install --no-audit --no-fund jsdom@24 fake-indexeddb@6 >/dev/null
+          NODE_PATH=/tmp/evtest/node_modules node "$GITHUB_WORKSPACE/tests/places.test.cjs" "$GITHUB_WORKSPACE/index.html"
       # One fixed signing key for every build, so a new version installs over the old one.
       # Android refuses an update signed with another key, and the only way round that is
       # uninstalling, which deletes the notes. The key is never committed to this public repo:
