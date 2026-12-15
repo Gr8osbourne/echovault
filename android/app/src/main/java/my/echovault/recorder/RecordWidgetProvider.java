@@ -45,32 +45,35 @@ public class RecordWidgetProvider extends AppWidgetProvider {
             tap = PendingIntent.getActivity(context, 21,
                     new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            v.setImageViewResource(R.id.widget_icon, R.drawable.ic_mic);
+            v.setImageViewResource(R.id.widget_icon, R.drawable.w_ic_mic);
             v.setTextViewText(R.id.widget_label, context.getString(R.string.widget_setup));
             v.setViewVisibility(R.id.widget_label, View.VISIBLE);
             v.setViewVisibility(R.id.widget_timer, View.GONE);
-            v.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.widget_bg_idle);
+            v.setInt(android.R.id.background, "setBackgroundResource", R.drawable.widget_bg_idle);
+            v.setInt(R.id.widget_icon, "setBackgroundResource", R.drawable.widget_icon_bg_idle);
         } else if (recording) {
             tap = PendingIntent.getForegroundService(context, 22,
                     RecorderService.intent(context, RecorderService.ACTION_STOP),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            v.setImageViewResource(R.id.widget_icon, R.drawable.ic_stop);
+            v.setImageViewResource(R.id.widget_icon, R.drawable.w_ic_stop);
             v.setViewVisibility(R.id.widget_label, View.GONE);
             v.setChronometer(R.id.widget_timer, RecorderService.startedElapsed(), null, true);
             v.setViewVisibility(R.id.widget_timer, View.VISIBLE);
-            v.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.widget_bg_recording);
+            v.setInt(android.R.id.background, "setBackgroundResource", R.drawable.widget_bg_recording);
+            v.setInt(R.id.widget_icon, "setBackgroundResource", R.drawable.widget_icon_bg_recording);
         } else {
             tap = PendingIntent.getForegroundService(context, 23,
                     RecorderService.intent(context, RecorderService.ACTION_START),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            v.setImageViewResource(R.id.widget_icon, R.drawable.ic_mic);
+            v.setImageViewResource(R.id.widget_icon, R.drawable.w_ic_mic);
             v.setTextViewText(R.id.widget_label, context.getString(R.string.widget_record));
             v.setViewVisibility(R.id.widget_label, View.VISIBLE);
             v.setChronometer(R.id.widget_timer, 0L, null, false);
             v.setViewVisibility(R.id.widget_timer, View.GONE);
-            v.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.widget_bg_idle);
+            v.setInt(android.R.id.background, "setBackgroundResource", R.drawable.widget_bg_idle);
+            v.setInt(R.id.widget_icon, "setBackgroundResource", R.drawable.widget_icon_bg_idle);
         }
-        v.setOnClickPendingIntent(R.id.widget_root, tap);
+        v.setOnClickPendingIntent(android.R.id.background, tap);
         return v;
     }
 }

@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Material 3 record widget. @android:id/background lets Android 12+ launchers round it to
+     their own widget corners; colours come from the wallpaper on Android 12+ (values-v31). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/widget_root"
+    android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg_idle"
@@ -10,26 +12,31 @@
 
     <ImageView
         android:id="@+id/widget_icon"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="@drawable/widget_icon_bg_idle"
         android:contentDescription="@string/widget_record"
-        android:src="@drawable/ic_mic" />
+        android:padding="9dp"
+        android:src="@drawable/w_ic_mic" />
 
     <TextView
         android:id="@+id/widget_label"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
+        android:layout_marginTop="4dp"
+        android:fontFamily="sans-serif-medium"
         android:maxLines="1"
         android:text="@string/widget_record"
-        android:textColor="@color/ev_text"
-        android:textSize="11sp" />
+        android:textColor="@color/w_on_container"
+        android:textSize="12sp" />
 
     <Chronometer
         android:id="@+id/widget_timer"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:textColor="@color/ev_coral"
-        android:textSize="11sp"
+        android:layout_marginTop="4dp"
+        android:fontFamily="sans-serif-medium"
+        android:textColor="@color/w_on_error_container"
+        android:textSize="12sp"
         android:visibility="gone" />
 </LinearLayout>
