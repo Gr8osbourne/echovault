@@ -4212,9 +4212,24 @@
       const GEMINI_KEY_KEY = 'echovault_gemini_key';
       const GEMINI_ON_KEY = 'echovault_gemini_on';
       const GEMINI_MODEL_KEY = 'echovault_gemini_model';
-      const GEMINI_DEFAULT_MODEL = 'gemini-3.5-flash';
-      // Tried in order after the chosen model if Google says that model doesn't exist.
-      const GEMINI_FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-3.1-flash-lite'];
+      // Free tier on Dec 16, 2026 (Rafique's AI Studio): 3.5 Flash Lite and 3.1 Flash Lite each allow
+      // 15 requests a minute and 500 a day; plain 3.5 Flash has no free row (429).
+      const GEMINI_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+      // Tried in order after the chosen model if Google says that model doesn't exist or is used up.
+      const GEMINI_FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+      // Stay under the free tier's 15 requests a minute: at most 14 Gemini calls in any 60 s.
+      const GEMINI_PER_MINUTE = 14;
+      const geminiCallTimes = [];
+      async function geminiPace(model) {
+        for (;;) {
+          const now = Date.now();
+          while (geminiCallTimes.length && now - geminiCallTimes[0] >= 60000) geminiCallTimes.shift();
+          if (geminiCallTimes.length < GEMINI_PER_MINUTE) { geminiCallTimes.push(now); return; }
+          const waitMs = 60000 - (now - geminiCallTimes[0]) + 250;
+          geminiStage = `${model}, waiting ${Math.ceil(waitMs / 1000)} s to stay under 15 a minute`;
+          await new Promise((r) => setTimeout(r, Math.min(waitMs, 5000)));
+        }
+      }
       const GEMINI_MAX_AUDIO_BYTES = 14 * 1024 * 1024; // 20 MB request limit, after base64
       const lsGet = (k) => { try { return localStorage.getItem(k) || ''; } catch (_) { return ''; } };
       const lsSet = (k, v) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (_) {} };
@@ -4263,6 +4278,9 @@
       // Which Gemini model and try is running now, for the progress line.
       let geminiStage = '';
       async function geminiRequest(model, body, key) {
+        const stage = geminiStage;
+        await geminiPace(model);
+        geminiStage = stage;
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), GEMINI_TIMEOUT_MS);
         try {
