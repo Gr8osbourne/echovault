@@ -1773,6 +1773,8 @@
         speechSessionFinals: '', // finals committed by earlier recognition sessions (after auto-restart)
         speechEndPromise: null,
         speechOnlyCapture: false,
+        audioOnlyCapture: false, // this note records audio for later (offline, or the phone's live text gave up)
+        speechFallbackText: '', // live text heard before a switch to audio, saved as its own note
         activePlayingId: null,
         notesTab: 'today', // 'today' | 'timeline' | 'agenda'
         midnightTimer: null,
@@ -2055,7 +2057,7 @@
           el.captureStatusDot.className = 'w-2 h-2 rounded-full bg-ev-coral animate-pulse';
           el.captureStatusText.textContent = state.captureMode === 'queued'
             ? 'Recording · Accurate'
-            : 'Listening · Fast';
+            : (state.audioOnlyCapture ? 'Recording · offline, saved for later' : 'Listening · Fast');
           el.recordingTimer.classList.remove('hidden');
           el.ambientBackdrop.style.background = 'radial-gradient(circle at 50% 45%, rgb(var(--ev-coral) / 0.16) 0%, transparent 62%)';
         } else {
@@ -2089,6 +2091,44 @@
 
       function shouldUseSpeechOnlyCapture() {
         return state.captureMode === 'draft' && isAndroid() && Boolean(getSpeechRecognitionCtor());
+      }
+
+      // The phone's live text needs internet for Malay (and most languages). In the Android app the
+      // native side knows the real network state; WebView's navigator.onLine isn't reliable.
+      function isOfflineNow() {
+        try {
+          const N = window.EchoVaultNative;
+          if (N && typeof N.isOnline === 'function') return !N.isOnline();
+        } catch (_) {}
+        return navigator.onLine === false;
+      }
+
+      const OFFLINE_AUDIO_NOTICE = "You're offline, so I'm saving this note as audio. It waits under Transcribe waiting notes.";
+
+      // Live text failed mid-note (offline, or the phone can't do this language right now): keep
+      // recording as audio for later, like the widget does, instead of losing the note.
+      async function switchSpeechToAudio(reason) {
+        if (!state.isRecording || !state.speechOnlyCapture) return;
+        state.speechOnlyCapture = false;
+        state.audioOnlyCapture = true;
+        state.speechRec = null; // stops the auto-restart in onend
+        state.speechFallbackText = `${state.liveFinalTranscript} ${state.liveInterimTranscript}`.trim();
+        state.liveFinalTranscript = '';
+        state.liveInterimTranscript = '';
+        showNotice(reason === 'network' || isOfflineNow()
+          ? OFFLINE_AUDIO_NOTICE
+          : "The phone's live text can't do this language right now, so I'm saving this note as audio for later.", 5200);
+        const ok = await startAudioCapture({ continuing: true });
+        if (!ok) {
+          // No audio either: save what was heard, if anything, and stop cleanly.
+          state.isRecording = false;
+          clearInterval(state.timerInterval);
+          setRecordingVisuals(false);
+          const heard = state.speechFallbackText;
+          state.speechFallbackText = '';
+          state.audioOnlyCapture = false;
+          if (heard) await commitCapturedMemory({ audioBlob: null, audioMimeType: null, transcript: heard, isAudioCapture: true });
+        }
       }
 
       function startSpeechOnlyCapture() {
@@ -2130,18 +2170,35 @@
         // A toast or notice left over from the previous note would sit on top of the Live Draft box.
         el.actionToast.classList.add('hidden');
         el.systemNotice.classList.add('hidden');
+        state.audioOnlyCapture = false;
+        state.speechFallbackText = '';
         if (shouldUseSpeechOnlyCapture()) {
-          startSpeechOnlyCapture();
-          return;
+          if (isOfflineNow()) {
+            state.audioOnlyCapture = true;
+            showNotice(OFFLINE_AUDIO_NOTICE, 5200);
+          } else {
+            startSpeechOnlyCapture();
+            return;
+          }
         }
         state.speechOnlyCapture = false;
+        await startAudioCapture({ continuing: false });
+      }
+
+      // Records raw audio. continuing = the note already started as live text and the timer runs on.
+      async function startAudioCapture({ continuing }) {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           showNotice('Microphone unavailable here (requires HTTPS or localhost). Type a note below instead.');
-          return;
+          return false;
         }
 
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (continuing && !state.isRecording) {
+            // Stop was tapped while the mic was opening.
+            stream.getTracks().forEach((t) => t.stop());
+            return false;
+          }
           state.mediaStream = stream;
           state.isRecording = true;
           state.audioChunks = [];
@@ -2166,6 +2223,12 @@
               state.mediaStream = null;
             }
 
+            const heardBefore = state.speechFallbackText;
+            state.speechFallbackText = '';
+            if (heardBefore) {
+              await commitCapturedMemory({ audioBlob: null, audioMimeType: null, transcript: heardBefore, isAudioCapture: true });
+            }
+
             await commitCapturedMemory({
               audioBlob,
               audioMimeType: finalMime,
@@ -2178,19 +2241,25 @@
           startPulseVisualizer(stream);
           setRecordingVisuals(true);
 
-          // Recording timer
-          state.recordStartMs = Date.now();
-          state.timerInterval = setInterval(() => {
-            const secs = Math.floor((Date.now() - state.recordStartMs) / 1000);
-            const mm = String(Math.floor(secs / 60)).padStart(2, '0');
-            const ss = String(secs % 60).padStart(2, '0');
-            el.recordingTimer.textContent = `${mm}:${ss}`;
-          }, 250);
+          // Recording timer (a note that started as live text keeps its timer running)
+          if (!continuing) {
+            state.recordStartMs = Date.now();
+            state.timerInterval = setInterval(() => {
+              const secs = Math.floor((Date.now() - state.recordStartMs) / 1000);
+              const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+              const ss = String(secs % 60).padStart(2, '0');
+              el.recordingTimer.textContent = `${mm}:${ss}`;
+            }, 250);
+          }
 
           // Tier 1 Live Speech Draft (unless queued-only mode)
           const SpeechCtor = getSpeechRecognitionCtor();
           el.liveTranscriptBox.classList.remove('hidden');
-          if (state.captureMode === 'queued') {
+          if (state.audioOnlyCapture) {
+            el.liveTranscriptLabel.textContent = 'Saving audio for later';
+            el.speechApiStatus.textContent = 'Offline';
+            el.liveTranscriptText.textContent = 'Recording. This note waits under Transcribe waiting notes.';
+          } else if (state.captureMode === 'queued') {
             el.liveTranscriptLabel.textContent = 'Queued Audio Mode';
             el.speechApiStatus.textContent = 'Whisper deferred';
             el.liveTranscriptText.textContent = 'Capturing raw Opus/MP4 audio for offline transcription...';
@@ -2205,11 +2274,16 @@
             el.speechApiStatus.textContent = 'SpeechRecognition unsupported';
             el.liveTranscriptText.textContent = 'Audio is recording; note will queue for transcription.';
           }
+          return true;
         } catch (err) {
           console.error(err);
-          state.isRecording = false;
-          setRecordingVisuals(false);
+          if (!continuing) {
+            state.isRecording = false;
+            state.audioOnlyCapture = false;
+            setRecordingVisuals(false);
+          }
           showNotice('Microphone permission denied or unavailable.');
+          return false;
         }
       }
 
@@ -2255,6 +2329,9 @@
           } else if (err.error === 'audio-capture') {
             el.speechApiStatus.textContent = 'No mic audio';
             showNotice('Speech recognition got no audio — the mic may be in use by another app.');
+          } else if ((err.error === 'network' || err.error === 'language-not-supported') && state.speechOnlyCapture && state.isRecording) {
+            el.speechApiStatus.textContent = 'Offline';
+            switchSpeechToAudio(err.error);
           } else if (err.error === 'network') {
             el.speechApiStatus.textContent = 'Offline';
             showNotice('Live draft needs internet (Chrome sends speech to Google). In ⚙ Settings, switch Recording to "Save now, write out later".');

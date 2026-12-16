@@ -70,6 +70,24 @@ final class NativeBridge {
         main.post(() -> web.evaluateJavascript(code, null));
     }
 
+    // ------------------------------------------------------------------ network
+
+    /** True when the phone has a working internet connection (airplane mode or no signal = false). */
+    @JavascriptInterface
+    public boolean isOnline() {
+        try {
+            android.net.ConnectivityManager cm =
+                    (android.net.ConnectivityManager) activity.getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return true;
+            android.net.Network n = cm.getActiveNetwork();
+            if (n == null) return false;
+            android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+            return caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (RuntimeException e) {
+            return true; // unknown: let live text try, and fall back to audio if it fails
+        }
+    }
+
     // ------------------------------------------------------------------ speech
 
     @JavascriptInterface
