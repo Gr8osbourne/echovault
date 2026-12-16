@@ -528,6 +528,14 @@
           <option value="picker">Lang: follow picker</option>
           <option value="auto">Lang: auto-detect</option>
         </select>
+        <div id="offlineModelBox" class="hidden space-y-1.5 rounded-lg border border-ev-border px-3 py-2">
+          <p id="offlineModelStatus" class="text-xs text-ev-muted"></p>
+          <button
+            id="offlineModelBtn"
+            type="button"
+            class="w-full px-3 py-2 rounded-full text-sm font-medium border bg-ev-surface hover:bg-ev-surfaceHover border-ev-border text-ev-text transition disabled:opacity-60"
+          >Download for offline use</button>
+        </div>
         <label class="block text-xs text-ev-muted pt-1">Language for live text</label>
         <select
           id="speechLangSelect"
@@ -2103,7 +2111,7 @@
         return navigator.onLine === false;
       }
 
-      const OFFLINE_AUDIO_NOTICE = "You're offline, so I'm saving this note as audio. It waits under Transcribe waiting notes.";
+      const OFFLINE_AUDIO_NOTICE = "You're offline, so I'm saving this note as audio to write out later.";
 
       // Live text failed mid-note (offline, or the phone can't do this language right now): keep
       // recording as audio for later, like the widget does, instead of losing the note.
@@ -2258,7 +2266,7 @@
           if (state.audioOnlyCapture) {
             el.liveTranscriptLabel.textContent = 'Saving audio for later';
             el.speechApiStatus.textContent = 'Offline';
-            el.liveTranscriptText.textContent = 'Recording. This note waits under Transcribe waiting notes.';
+            el.liveTranscriptText.textContent = 'Recording. It gets written out by the phone\'s model if it\'s downloaded, or by Gemini once you\'re back online.';
           } else if (state.captureMode === 'queued') {
             el.liveTranscriptLabel.textContent = 'Queued Audio Mode';
             el.speechApiStatus.textContent = 'Whisper deferred';
@@ -3831,6 +3839,16 @@
         }
 
         self.onmessage = async ({ data }) => {
+          if (data.type === 'load') {
+            // Settings > Download for offline use: fetch and set up the model, transcribe nothing.
+            try {
+              await load(data.model, !!data.cpuOnly, data.cpuDtypes);
+              self.postMessage({ type: 'result', id: data.id, text: '' });
+            } catch (err) {
+              self.postMessage({ type: 'error', id: data.id, message: String((err && err.message) || err) });
+            }
+            return;
+          }
           if (data.type !== 'transcribe') return;
           try {
             await load(data.model, !!data.cpuOnly, data.cpuDtypes);
@@ -3962,6 +3980,14 @@
 
         return {
           setProgressHandler(fn) { onProgress = fn; },
+          load({ model, cpuOnly = false, cpuDtypes = null }) {
+            const w = ensureWorker();
+            const id = ++seq;
+            return new Promise((resolve, reject) => {
+              pending.set(id, { resolve, reject, timeoutMs: 0, timer: null });
+              w.postMessage({ type: 'load', id, model, cpuOnly, cpuDtypes });
+            });
+          },
           transcribe(audio, { model, language, timeoutMs = 0, cpuOnly = false, cpuDtypes = null, precise = false }) {
             const w = ensureWorker();
             const id = ++seq;
@@ -4147,6 +4173,11 @@
           // After the download (or the cache read) the model still has to be set up, which can
           // take a while on a phone, so say that instead of leaving "100%" up.
           el.upgradeQueuedLabel.textContent = pct >= 100 ? 'Loading model…' : `Downloading ${pct}%`;
+          if (offlineDownloading) {
+            syncOfflineModelBox(pct >= 100
+              ? 'Downloaded. Setting the model up on this phone…'
+              : `Downloading ${phoneModelName()}: ${pct}% of ${mb(p.total)} MB`);
+          }
           el.speechApiStatus.textContent = pct >= 100 ? 'Whisper loading model…' : `Whisper ${mb(p.loaded)}/${mb(p.total)} MB`;
           // The Whisper button is hidden in Instant Draft mode, so also show the download on a
           // notice (every 5%), or a big first download looks like nothing is happening.
@@ -4158,6 +4189,7 @@
               : `Downloading the model: ${pct}% of ${mb(p.total)} MB (first time only)`, 60000);
           }
         } else if (p.type === 'ready') {
+          if (p.model) markPhoneModelReady(p.model);
           whisperNoticeStep = -1;
           whisperLoading = false;
           whisperLoadedDtype = p.dtype || null;
@@ -4190,7 +4222,7 @@
       function geminiKey() { return lsGet(GEMINI_KEY_KEY).trim(); }
       function geminiModel() { return lsGet(GEMINI_MODEL_KEY).trim() || GEMINI_DEFAULT_MODEL; }
       function geminiOn() { return lsGet(GEMINI_ON_KEY) !== 'off'; }
-      function geminiUsable() { return !!geminiKey() && geminiOn() && navigator.onLine !== false; }
+      function geminiUsable() { return !!geminiKey() && geminiOn() && !isOfflineNow(); }
 
       function geminiAudioMime(mem) {
         const t = String((mem.audioBlob && mem.audioBlob.type) || mem.audioMimeType || '').toLowerCase();
@@ -4423,7 +4455,7 @@
         const label = document.getElementById('geminiBtnLabel');
         const dot = document.getElementById('geminiBtnDot');
         const on = !!geminiKey() && geminiOn();
-        const online = navigator.onLine !== false;
+        const online = !isOfflineNow();
         label.textContent = on ? (online ? 'Gemini: on ✓' : 'Gemini: on (offline now)') : (geminiKey() ? 'Gemini: switched off' : 'Gemini: off (no key)');
         // Green means Gemini will write out the next note. A fixed green, not the wallpaper colour.
         dot.className = `w-2 h-2 rounded-full ${on && online ? 'bg-ev-green' : on ? 'bg-ev-amber' : 'bg-ev-muted'}`;
@@ -4487,7 +4519,6 @@
           lsSet(GEMINI_ON_KEY, $('[data-f="on"]').checked ? '' : 'off');
           syncGeminiButton();
       window.addEventListener('online', syncGeminiButton);
-      window.addEventListener('offline', syncGeminiButton);
         };
         wrap.addEventListener('click', async (e) => {
           if (e.target === wrap) return close();
@@ -4529,6 +4560,25 @@
               });
               let gd = '';
               if (!g.ok) { try { gd = ((await g.json()).error || {}).message || ''; } catch (_) {} }
+              // A used-up free limit on this model: check the lighter fallback, which notes move to
+              // by themselves, so the result doesn't read as "Gemini is broken".
+              const lite = GEMINI_FALLBACK_MODELS[GEMINI_FALLBACK_MODELS.length - 1];
+              if (g.status === 429 && geminiModel() !== lite) {
+                status.textContent = `${geminiModel()}'s free limit is used up for now. Trying ${lite}…`;
+                let liteOk = false;
+                try {
+                  const g2 = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(lite)}:generateContent`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey() },
+                    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Reply with the word OK.' }] }] })
+                  });
+                  liteOk = g2.ok;
+                } catch (_) {}
+                status.textContent = liteOk
+                  ? `The key works. ${geminiModel()}'s free limit is used up for now (429), but ${lite} answered, and notes switch to it by themselves. Nothing to change.`
+                  : `The key works, but ${geminiModel()} and ${lite} both refused a request (free limit used up, 429). Try again later.`;
+                return;
+              }
               status.textContent = g.ok
                 ? `Key works, and ${geminiModel()} answered. New notes will use it.`
                 : `The key works, but ${geminiModel()} refused a request (error ${g.status}${gd ? `: ${gd.slice(0, 160)}` : ''}).`;
@@ -4598,10 +4648,109 @@
         return 'Whisper ' + (m.split('whisper-').pop() || '');
       }
 
+      /* Phone's model for offline use (Android app). The app saves the transcription library and
+       * the model's files on the phone as they download (see NetCache.java). A model counts as
+       * ready offline once it has loaded fully here with the library saved; "Clear storage" in
+       * Android's app info wipes both, so the status goes back to "not on this phone". */
+      const OFFLINE_MODELS_KEY = 'echovault.offlineModels';
+      let offlineDownloading = false;
+      function nativeNetCache() {
+        const N = window.EchoVaultNative;
+        return N && typeof N.netCacheHas === 'function' ? N : null;
+      }
+      function offlineModelList() {
+        try { return JSON.parse(lsGet(OFFLINE_MODELS_KEY) || '[]'); } catch (_) { return []; }
+      }
+      function offlineModelKey(model) {
+        return isMalayWhisper(model) ? `${model}|${malayCpuDtypes(model)[0]}` : model;
+      }
+      function phoneModelReadyOffline(model = state.whisperModel) {
+        const N = nativeNetCache();
+        if (!N) return true; // web app: the browser keeps its own cache, as before
+        try { if (!N.netCacheHas(TRANSFORMERS_URL)) return false; } catch (_) { return false; }
+        return offlineModelList().includes(offlineModelKey(model));
+      }
+      function markPhoneModelReady(model) {
+        const N = nativeNetCache();
+        if (!N) return;
+        try { if (!N.netCacheHas(TRANSFORMERS_URL)) return; } catch (_) { return; }
+        const key = offlineModelKey(model);
+        const list = offlineModelList().filter((k) => k !== key);
+        list.push(key);
+        lsSet(OFFLINE_MODELS_KEY, JSON.stringify(list));
+        syncOfflineModelBox();
+      }
+      function syncOfflineModelBox(progressText) {
+        const box = document.getElementById('offlineModelBox');
+        if (!box) return;
+        const N = nativeNetCache();
+        box.classList.toggle('hidden', !N);
+        if (!N) return;
+        const status = document.getElementById('offlineModelStatus');
+        const btn = document.getElementById('offlineModelBtn');
+        const name = phoneModelName();
+        let mb = 0;
+        try { mb = N.netCacheMB(); } catch (_) {}
+        if (offlineDownloading) {
+          status.className = 'text-xs text-ev-amber';
+          status.textContent = progressText || `Downloading ${name} to keep on this phone…`;
+          btn.disabled = true;
+          btn.textContent = 'Downloading…';
+        } else if (phoneModelReadyOffline()) {
+          status.className = 'text-xs text-ev-green';
+          status.textContent = `${name} is on this phone, ready offline (${mb} MB saved). Notes recorded without internet are written out with it.`;
+          btn.disabled = false;
+          btn.textContent = 'Download again';
+        } else {
+          status.className = 'text-xs text-ev-muted';
+          status.textContent = `${name} isn't on this phone yet. Without it, notes recorded offline wait, and Gemini writes them out once you're back online.`;
+          btn.disabled = false;
+          btn.textContent = 'Download for offline use';
+        }
+      }
+      async function downloadPhoneModelForOffline() {
+        if (offlineDownloading || state.whisperBusy) return showNotice('The phone\u2019s model is busy. Try again in a moment.');
+        if (isOfflineNow()) return showNotice('Connect to the internet first, then tap Download for offline use.');
+        offlineDownloading = true;
+        syncOfflineModelBox();
+        const model = state.whisperModel;
+        const malay = isMalayWhisper(model);
+        try {
+          // The library first, from this page, so it's saved even before the model starts.
+          try { await fetch(TRANSFORMERS_URL, { cache: 'no-store' }).then((r) => r.text()); } catch (_) {}
+          await whisperClient.load({
+            model,
+            cpuOnly: WHISPER_CPU_ONLY || malay,
+            cpuDtypes: malay ? malayCpuDtypes(model) : null
+          });
+          offlineDownloading = false;
+          markPhoneModelReady(model);
+          if (phoneModelReadyOffline(model)) {
+            showNotice(`${phoneModelName()} is saved on this phone and works offline now.`, 6000);
+          } else {
+            showNotice('The model loaded, but this phone didn\u2019t keep a copy for offline use. Notes recorded offline will wait for Gemini.', 9000);
+          }
+        } catch (err) {
+          offlineDownloading = false;
+          const why = String((err && err.message) || err).slice(0, 140);
+          showNotice(`The download stopped (${why}). Tap Download for offline use to try again.`, 9000);
+        } finally {
+          offlineDownloading = false;
+          whisperLoading = false;
+          setWhisperButtonLabel();
+          syncOfflineModelBox();
+        }
+      }
+
       async function runWhisperOn(memories, { offerManualFallback = false, skipSilent = false } = {}) {
         if (state.whisperBusy) return showNotice('Whisper is already working…');
         const withAudio = memories.filter((m) => m.audioBlob);
         if (!withAudio.length) return showNotice('No recorded audio to transcribe.');
+        if (isOfflineNow() && !phoneModelReadyOffline()) {
+          // Nothing can write these out right now: leave them waiting, with no pop-up.
+          updateQueuedCountBadge();
+          return showNotice(`You're offline, so ${withAudio.length === 1 ? 'this note waits' : `these ${withAudio.length} notes wait`}. Gemini writes ${withAudio.length === 1 ? 'it' : 'them'} out once you're back online. To write notes out offline, open ⚙ Settings and tap Download for offline use while online.`, 9000);
+        }
 
         state.whisperBusy = true;
         let geminiOffForBatch = false;
@@ -4723,7 +4872,7 @@
           showNotice(firstRun
             ? `Whisper could not load this model (${why}). The note keeps its old text.`
             : `Whisper stopped after ${done}: ${why}`, 12000);
-          if (firstRun && offerManualFallback && window.confirm('Whisper could not load. Type the queued transcripts manually instead?')) {
+          if (firstRun && offerManualFallback && !isOfflineNow() && window.confirm('Whisper could not load. Type the queued transcripts manually instead?')) {
             await manualUpgradeQueued();
           }
         } finally {
@@ -4756,6 +4905,7 @@
         const justSaved = autoTranscribeFor;
         autoTranscribeFor = null;
         if (!waiting.length) return;
+        if (!online && !phoneModelReadyOffline()) return; // offline with no saved model: wait for 'online'
         for (const m of waiting) {
           m.autoTries = (m.autoTries || 0) + 1;
           try { await dbApi.put(m); } catch (_) {}
@@ -5029,13 +5179,20 @@
         showNotice(malayPrecision === 'fp32'
           ? 'Malaysian model: full size (fp32), a large one-time download.'
           : 'Malaysian model: smaller (q8).');
+        syncOfflineModelBox();
       });
       el.whisperModelSelect.addEventListener('change', () => {
         state.whisperModel = el.whisperModelSelect.value;
         syncMalayPrecisionVisibility();
         try { localStorage.setItem(WHISPER_MODEL_KEY, state.whisperModel); } catch (_) {}
         showNotice(`Whisper model: ${state.whisperModel.split('/').pop()} (downloads on first use).`);
+        syncOfflineModelBox();
       });
+      document.getElementById('offlineModelBtn').addEventListener('click', () => {
+        downloadPhoneModelForOffline().catch((e) => console.warn('[offline model]', e));
+      });
+      document.getElementById('openSettingsBtn').addEventListener('click', () => syncOfflineModelBox());
+      syncOfflineModelBox();
 
       document.getElementById('geminiBtn').addEventListener('click', openGeminiSettings);
       syncGeminiButton();
@@ -5718,6 +5875,8 @@
           scheduleMidnightRollover();
           scheduleAutoTranscribe(4000);
           window.addEventListener('online', () => scheduleAutoTranscribe(2500));
+          window.addEventListener('online', syncGeminiButton);
+          window.addEventListener('offline', syncGeminiButton);
           document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
               refreshMemoriesFromDb();

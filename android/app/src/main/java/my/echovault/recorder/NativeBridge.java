@@ -88,6 +88,18 @@ final class NativeBridge {
         }
     }
 
+    /** True if this exact file (library, model file) is saved on the phone for offline use. */
+    @JavascriptInterface
+    public boolean netCacheHas(String url) {
+        return url != null && NetCache.has(activity, url);
+    }
+
+    /** Megabytes of library and model files saved on the phone. */
+    @JavascriptInterface
+    public int netCacheMB() {
+        return (int) Math.round(NetCache.totalBytes(activity) / 1048576.0);
+    }
+
     // ------------------------------------------------------------------ speech
 
     @JavascriptInterface

@@ -39,6 +39,30 @@ import java.util.List;
  */
 public class MainActivity extends Activity {
     static final String HOST = "appassets.androidplatform.net";
+
+    private android.net.ConnectivityManager.NetworkCallback netCallback;
+
+    // Tells the page when the phone goes online or offline (WebView's own events aren't reliable),
+    // so waiting notes are written out with Gemini as soon as the connection is back.
+    private void watchNetwork() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            netCallback = new android.net.ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(android.net.Network network) { netEvent("online"); }
+                @Override public void onLost(android.net.Network network) { netEvent("offline"); }
+            };
+            cm.registerDefaultNetworkCallback(netCallback);
+        } catch (RuntimeException ignored) {
+            netCallback = null;
+        }
+    }
+
+    private void netEvent(String type) {
+        runOnUiThread(() -> {
+            if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('" + type + "'))", null);
+        });
+    }
     static final String START_URL = "https://" + HOST + "/index.html";
     private static final int REQ_PERMS = 1;
     private static final int REQ_FILES = 2;
@@ -81,13 +105,17 @@ public class MainActivity extends Activity {
         s.setJavaScriptCanOpenWindowsAutomatically(false);
         s.setSupportMultipleWindows(false);
 
+        NetCache.cleanPartials(this);
+        watchNetwork();
         bridge = new NativeBridge(this, web);
         web.addJavascriptInterface(bridge, "EchoVaultNative");
 
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return LocalFiles.serve(MainActivity.this, request.getUrl());
+                WebResourceResponse local = LocalFiles.serve(MainActivity.this, request.getUrl());
+                if (local != null) return local;
+                return NetCache.serve(MainActivity.this, request);
             }
 
             @Override
@@ -154,6 +182,12 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (netCallback != null) {
+            try {
+                ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(netCallback);
+            } catch (RuntimeException ignored) {}
+            netCallback = null;
+        }
         RecorderService.setOnSavedListener(null);
         if (bridge != null) bridge.shutdown();
         if (web != null) web.destroy();
