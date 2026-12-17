@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Reminders icon: same size and green square as the Record widget, with today's count on its corner. -->
+<!-- Reminders icon: same size and shape as the Record widget, in blue, with today's count on its corner. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
@@ -17,7 +17,7 @@
             android:layout_width="54dp"
             android:layout_height="54dp"
             android:layout_gravity="center"
-            android:background="@drawable/widget_icon_bg_idle"
+            android:background="@drawable/widget_icon_bg_reminders"
             android:contentDescription="@string/reminders_title"
             android:padding="12dp"
             android:scaleType="fitCenter"

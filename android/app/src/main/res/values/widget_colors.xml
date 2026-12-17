@@ -18,6 +18,8 @@
     <color name="w_rec">#FFB3261E</color>
     <color name="w_rec_icon_bg">#33FFFFFF</color>
     <color name="w_on_brand">#FFFFFFFF</color>
-    <!-- Reminders list: tick boxes. EchoVault green, lighter in dark mode so it stands out. -->
-    <color name="w_tick">#FF148038</color>
+    <!-- v0.24: the Reminders icon is sky blue, so it isn't mistaken for the green Record icon; the
+         tick boxes in its list match (lighter in dark mode so they stand out). -->
+    <color name="w_reminders">#FF0277BD</color>
+    <color name="w_tick">#FF0277BD</color>
 </resources>
