@@ -30,6 +30,11 @@ One app that is EchoVault itself, plus a home-screen widget that records a note 
   Disturb (unless the Morning brief category overrides it, v0.23), in a call or while recording, only the notification shows (with Read aloud). With nothing today it doesn't speak.
   Free and offline. While it talks the media volume goes up to at least 70% (v0.23, changeable), then back; not with
   headphones or Bluetooth.
+- **The weekly review** (v0.27, `WeeklyReview` + `ReviewPopupActivity` + `ReviewPick`, off until turned on in ⚙ Settings ›
+  Weekly review, Sunday 9 PM at first): brings back up to three notes with no time, the longest waiting first, by
+  notification and voice (the morning brief's voice settings and notification category). Its floating list asks Done, Set a
+  time or Just keep it. Notes from the last 48 hours aren't included; an unanswered one goes to the back of the queue;
+  nothing waiting means no notification. A time set there rings even if EchoVault isn't opened first.
 
 Version: `android/VERSION` (shown next to the title, e.g. v0.4). Bump it for each test build.
 

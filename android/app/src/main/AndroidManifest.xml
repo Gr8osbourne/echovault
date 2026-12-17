@@ -50,6 +50,19 @@
             android:exported="false" />
 
         <receiver
+            android:name=".WeeklyReview"
+            android:exported="false" />
+
+        <activity
+            android:name=".ReviewPopupActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/review_title"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:theme="@style/RemindersPopup" />
+
+        <receiver
             android:name=".Reminders"
             android:exported="true">
             <intent-filter>

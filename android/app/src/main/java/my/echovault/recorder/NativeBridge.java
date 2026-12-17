@@ -315,6 +315,40 @@ final class NativeBridge {
         MorningBrief.save(activity.getApplicationContext(), on, minute, speak, lang, volume);
     }
 
+    /** The weekly review's settings: {on, day (1 = Monday to 7 = Sunday), minute}. */
+    @JavascriptInterface
+    public String reviewSettings() {
+        return WeeklyReview.settings(activity).toString();
+    }
+
+    @JavascriptInterface
+    public void setReview(boolean on, int day, int minute) {
+        WeeklyReview.save(activity.getApplicationContext(), on, day, minute);
+    }
+
+    /** Shows and reads the weekly review now; false when no note is without a time. */
+    @JavascriptInterface
+    public boolean tryReview() {
+        return WeeklyReview.tryNow(activity.getApplicationContext());
+    }
+
+    /** Notes with no time, for the weekly review: {lead, notes: [{id, created, title, say}]}. */
+    @JavascriptInterface
+    public void setReviewNotes(String json) {
+        WeeklyReview.saveNotes(activity.getApplicationContext(), json);
+    }
+
+    /** Answers given in the review's floating list: {id: {keep: true} or {at: when}}. */
+    @JavascriptInterface
+    public String reviewAnswers() {
+        return WeeklyReview.answers(activity).toString();
+    }
+
+    @JavascriptInterface
+    public void ackReviewAnswers(String json) {
+        WeeklyReview.ack(activity.getApplicationContext(), json);
+    }
+
     /** Reads today's brief now, to hear how it sounds. */
     @JavascriptInterface
     public void tryBrief() {

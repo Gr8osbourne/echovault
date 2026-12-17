@@ -572,6 +572,30 @@
             <label class="flex items-center justify-between gap-3 text-sm text-ev-text"><span>Tell me what's on today</span><input id="briefOn" type="checkbox" class="w-5 h-5 shrink-0"></label>
             <div id="briefOptions" class="hidden space-y-2">
               <label class="flex items-center justify-between gap-3 text-sm text-ev-text"><span>Every day at</span><input id="briefTime" type="time" class="rounded-lg bg-ev-bg border border-ev-border px-2 py-2 text-ev-text"></label>
+              <button id="briefTryBtn" type="button" class="w-full px-3 py-2 rounded-lg text-sm font-medium bg-ev-surface border border-ev-border text-ev-text hover:bg-ev-surfaceHover transition">🔊 Hear it now</button>
+            </div>
+            <div id="reviewSettings" class="hidden space-y-2">
+              <p class="text-[11px] uppercase tracking-wider text-ev-muted pt-2">Weekly review</p>
+              <label class="flex items-center justify-between gap-3 text-sm text-ev-text"><span>Bring back notes with no time</span><input id="reviewOn" type="checkbox" class="w-5 h-5 shrink-0"></label>
+              <div id="reviewOptions" class="hidden space-y-2">
+                <div class="flex items-center gap-2">
+                  <select id="reviewDay" aria-label="Day of the weekly review" class="flex-1 min-w-0 px-3 py-2 rounded-lg text-sm font-medium bg-ev-surface border border-ev-border text-ev-text">
+                <option value="1">Monday</option>
+                <option value="2">Tuesday</option>
+                <option value="3">Wednesday</option>
+                <option value="4">Thursday</option>
+                <option value="5">Friday</option>
+                <option value="6">Saturday</option>
+                <option value="7">Sunday</option>
+                  </select>
+                  <input id="reviewTime" type="time" aria-label="Time of the weekly review" class="rounded-lg bg-ev-bg border border-ev-border px-2 py-2 text-ev-text">
+                </div>
+                <p class="text-xs text-ev-muted">Up to 3 notes a week, the longest waiting first. Notes from the last 2 days aren't included.</p>
+                <button id="reviewTryBtn" type="button" class="w-full px-3 py-2 rounded-lg text-sm font-medium bg-ev-surface border border-ev-border text-ev-text hover:bg-ev-surfaceHover transition">Try it now</button>
+              </div>
+            </div>
+            <div id="voiceOptions" class="hidden space-y-2">
+              <p class="text-[11px] uppercase tracking-wider text-ev-muted pt-2">Voice for both</p>
               <label class="flex items-center justify-between gap-3 text-sm text-ev-text"><span>Read a short summary aloud</span><input id="briefSpeak" type="checkbox" class="w-5 h-5 shrink-0"></label>
               <select id="briefLang" aria-label="Language of the brief" class="w-full px-3 py-2 rounded-lg text-sm font-medium bg-ev-surface border border-ev-border text-ev-text">
                 <option value="ms">Bahasa Melayu</option>
@@ -584,8 +608,7 @@
                 <option value="100">🔊 Loudest</option>
               </select>
               <p class="text-xs text-ev-muted">Turns the volume up only while it talks, then back. Not with headphones or Bluetooth.</p>
-              <p class="text-xs text-ev-muted">The notification lists every note in full. On silent or vibrate you only get the notification. The same on Do Not Disturb, unless you turn on Override Do Not Disturb for Morning brief in the phone's notification settings.</p>
-              <button id="briefTryBtn" type="button" class="w-full px-3 py-2 rounded-lg text-sm font-medium bg-ev-surface border border-ev-border text-ev-text hover:bg-ev-surfaceHover transition">🔊 Hear it now</button>
+              <p class="text-xs text-ev-muted">The notification lists every note in full. On silent or vibrate you only get the notification. The same on Do Not Disturb, unless you turn on Override Do Not Disturb for "Morning brief and weekly review" in the phone's notification settings.</p>
             </div>
           </div>
         </div>
@@ -1798,6 +1821,8 @@
        * RemindersWidgetProvider and RemindersPopupActivity, which split it into today / tomorrow / 2 days / 1 week / 1 month. */
       const widgetNotes = new Map(); // note id -> { id, at, title, place, say }
       const WIDGET_MAX_NOTES = 200;
+      const reviewNotes = new Map(); // notes with no time, for the weekly review: id -> { id, created, title, say }
+      let reviewLastSent = null;
       let widgetPushTimer = null;
       let widgetLastSent = null;
 
@@ -1816,7 +1841,17 @@
         return at && !isNaN(at.getTime()) ? at.getTime() : null;
       }
 
+      // Open notes with no time at all. "Just keep it" (keepOnly), done and unwritten notes stay out.
+      function setReviewNote(mem) {
+        const text = (mem.transcript || '').replace(/\s+/g, ' ').trim();
+        const waits = text && text !== QUEUED_PLACEHOLDER && text !== NO_SPEECH_PLACEHOLDER && mem.transcriptionTier !== 'queued'
+          && !mem.doneAt && !mem.keepOnly && !widgetEventAt(mem);
+        if (!waits) { reviewNotes.delete(mem.id); return; }
+        reviewNotes.set(mem.id, { id: mem.id, created: mem.createdAt || 0, title: text.slice(0, 200), say: noteHint(mem) });
+      }
+
       function setWidgetNote(mem) {
+        setReviewNote(mem);
         const at = mem.doneAt || mem.reminderOff ? null : widgetEventAt(mem);
         if (!at) { widgetNotes.delete(mem.id); return; }
         widgetNotes.set(mem.id, {
@@ -1838,6 +1873,7 @@
       function rebuildWidgetNotes(all) {
         if (!canFeedWidget()) return;
         widgetNotes.clear();
+        reviewNotes.clear();
         all.forEach((m) => { try { setWidgetNote(m); } catch (err) { console.warn('Widget note skipped:', err); } });
         queueWidgetPush();
       }
@@ -1845,12 +1881,49 @@
       function queueWidgetPush() {
         clearTimeout(widgetPushTimer);
         widgetPushTimer = setTimeout(() => {
+          pushReviewNotes();
           const from = startOfDay(new Date()).getTime();
           const list = [...widgetNotes.values()].filter((n) => n.at >= from).sort((a, b) => a.at - b.at).slice(0, WIDGET_MAX_NOTES);
           const json = JSON.stringify(list);
           if (json === widgetLastSent) return;
           try { window.EchoVaultNative.setWidgetNotes(json); widgetLastSent = json; } catch (_) {}
         }, 150);
+      }
+
+      function pushReviewNotes() {
+        const N = window.EchoVaultNative;
+        if (!N.setReviewNotes) return;
+        const notes = [...reviewNotes.values()].sort((a, b) => a.created - b.created).slice(0, 500);
+        const json = JSON.stringify({ lead: reminderLeadMinutes(), notes });
+        if (json === reviewLastSent) return;
+        try { N.setReviewNotes(json); reviewLastSent = json; } catch (_) {}
+      }
+
+      // Answers from the weekly review's floating list: a time, or "Just keep it". (Done comes with the ticks.)
+      async function applyReviewAnswers() {
+        const N = window.EchoVaultNative;
+        if (!N || !N.reviewAnswers) return;
+        const answers = JSON.parse(N.reviewAnswers() || '{}');
+        const ids = Object.keys(answers);
+        if (!ids.length) return;
+        for (const id of ids) {
+          const mem = await dbApi.get(id);
+          if (!mem) { try { N.cancelReminder(id); } catch (_) {} continue; }
+          if (answers[id].keep) {
+            mem.keepOnly = true;
+          } else if (answers[id].at) {
+            const at = new Date(answers[id].at);
+            mem.eventAt = at.getTime();
+            mem.timeEdited = true;
+            delete mem.reminderOff;
+            mem.entities = mem.entities || { places: [], times: [], contacts: [], keywords: [] };
+            mem.entities.times = [at.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })];
+            syncPhoneReminder(mem);
+          }
+          await dbApi.put(mem);
+        }
+        N.ackReviewAnswers(JSON.stringify(answers)); // only once they're saved
+        await refreshMemoriesFromDb();
       }
 
       // ⚙ Settings › Morning brief. The phone keeps the settings, so it works with the app closed.
@@ -1867,7 +1940,17 @@
         $('briefSpeak').checked = s.speak;
         $('briefLang').value = s.lang;
         $('briefVolume').value = String(s.volume);
-        const show = () => $('briefOptions').classList.toggle('hidden', !$('briefOn').checked);
+        let w = { on: false, day: 7, minute: 1260 };
+        try { w = { ...w, ...JSON.parse(N.reviewSettings()) }; } catch (_) {}
+        $('reviewSettings').classList.toggle('hidden', !N.setReview);
+        $('reviewOn').checked = w.on;
+        $('reviewDay').value = String(w.day);
+        $('reviewTime').value = `${two(Math.floor(w.minute / 60))}:${two(w.minute % 60)}`;
+        const show = () => {
+          $('briefOptions').classList.toggle('hidden', !$('briefOn').checked);
+          $('reviewOptions').classList.toggle('hidden', !$('reviewOn').checked);
+          $('voiceOptions').classList.toggle('hidden', !$('briefOn').checked && !$('reviewOn').checked);
+        };
         show();
         const save = () => {
           const t = /^(\d{1,2}):(\d{2})/.exec($('briefTime').value);
@@ -1881,6 +1964,18 @@
         };
         ['briefOn', 'briefTime', 'briefSpeak', 'briefLang', 'briefVolume'].forEach((id) => $(id).addEventListener('change', save));
         $('briefTryBtn').addEventListener('click', () => N.tryBrief());
+        const saveReview = () => {
+          const t = /^(\d{1,2}):(\d{2})/.exec($('reviewTime').value);
+          if (t) w.minute = Number(t[1]) * 60 + Number(t[2]);
+          w.on = $('reviewOn').checked;
+          w.day = Number($('reviewDay').value);
+          N.setReview(w.on, w.day, w.minute);
+          show();
+        };
+        ['reviewOn', 'reviewDay', 'reviewTime'].forEach((id) => $(id).addEventListener('change', saveReview));
+        $('reviewTryBtn').addEventListener('click', () => {
+          if (!N.tryReview()) showNotice('No notes without a time right now. Add one like "beli hadiah untuk mak" and try again.', 6000);
+        });
       }
 
       // A few words on what a note is for, for the spoken morning brief. Gemini's short title when
@@ -1928,6 +2023,7 @@
         if (applyingWidgetDone || !N || !N.widgetDone) return;
         applyingWidgetDone = true;
         try {
+          await applyReviewAnswers();
           const ticks = JSON.parse(N.widgetDone() || '{}');
           const ids = Object.keys(ticks);
           if (!ids.length) return;
@@ -1957,6 +2053,13 @@
         state.recallQuery = '';
         state.recallFilterTag = '';
         el.askSearchInput.value = '';
+        if (what.startsWith('note:')) {
+          // A note with no time isn't in the Agenda: show it in the Timeline.
+          openNotesDrawer('timeline');
+          const card = [...el.notesList.querySelectorAll('[data-note-id]')].find((c) => c.dataset.noteId === what.slice(5));
+          if (card) card.scrollIntoView({ block: 'center' });
+          return;
+        }
         openNotesDrawer(what === 'today' ? 'today' : 'agenda');
         if (what === 'agenda' || what === 'today') return;
         const box = [...el.notesList.querySelectorAll('[data-done-id]')].find((b) => b.dataset.doneId === what);
@@ -2930,6 +3033,7 @@
         const ents = memory.entities || { places: [], times: [], contacts: [], keywords: [] };
 
         const card = document.createElement('article');
+        card.dataset.noteId = memory.id;
         card.className = 'ev-card relative border p-4 space-y-2.5 transition';
 
         // Header meta row
@@ -3104,6 +3208,16 @@
         if (hasTime && phone) addMenuItem('📅 Add to calendar', () => downloadIcsReminder(ents.times[0], memory.transcript.slice(0, 80) || 'EchoVault Reminder', memory.transcript));
         if (hasPlace) addMenuItem('🧭 Navigate with…', () => chooseNavApp(ents.places[0]));
         addMenuItem('✏️ Edit place and time', async () => { await boostMemoryWarmth(memory.id); openActionToast(memory); });
+        if (window.EchoVaultNative && window.EchoVaultNative.setReviewNotes && !hasTime && !memory.doneAt && memory.transcriptionTier !== 'queued') {
+          addMenuItem(memory.keepOnly ? '🔁 Bring back in weekly review' : '📌 Just keep it', async () => {
+            const fresh = await dbApi.get(memory.id);
+            if (!fresh) return;
+            if (fresh.keepOnly) delete fresh.keepOnly; else fresh.keepOnly = true;
+            await dbApi.put(fresh);
+            await refreshMemoriesFromDb();
+            showNotice(fresh.keepOnly ? 'Kept as a note. The weekly review won\'t ask about it.' : 'Back in the weekly review.', 4000);
+          });
+        }
         if (memory.audioBlob && memory.transcriptionTier !== 'queued') addMenuItem('✨ Write it out again', () => runWhisperOn([memory]));
 
         if (actions.childElementCount) card.appendChild(actions);
@@ -3199,6 +3313,7 @@
             else if (t >= carryFrom && t < todayStart) carried.push({ memory: m, when });
           } else if (
             m.transcriptionTier !== 'queued'
+            && !m.keepOnly
             && (now.getTime() - (m.createdAt || 0)) <= ON_MIND_HOURS * 3600000
           ) {
             onMind.push({ memory: m, when: null });
@@ -5300,6 +5415,7 @@
           if (r.eventAt) mem.eventAt = r.eventAt;
           if (r.eventTitle) mem.eventTitle = r.eventTitle;
           if (r.reminderOff) mem.reminderOff = true;
+          if (r.keepOnly) mem.keepOnly = true;
           if (r.transcribedBy) mem.transcribedBy = r.transcribedBy;
           if (!queued) rereadEntities(mem); // old builds' tags (#mid #valley) get today's reading
           syncPhoneReminder(mem);
@@ -5332,6 +5448,7 @@
             eventAt: m.eventAt || null,
             eventTitle: m.eventTitle || null,
             reminderOff: m.reminderOff || false,
+            keepOnly: m.keepOnly || false,
             transcribedBy: m.transcribedBy || null,
             hasAudio: Boolean(m.audioBlob),
             audioMimeType: m.audioMimeType || null,

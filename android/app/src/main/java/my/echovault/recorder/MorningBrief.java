@@ -40,6 +40,10 @@ public class MorningBrief extends BroadcastReceiver {
         return !"en".equals(prefs(context).getString("lang", "ms"));
     }
 
+    static boolean speaks(Context context) {
+        return prefs(context).getBoolean("speak", true);
+    }
+
     /** The least volume to talk at, in percent; 0 leaves the phone's volume alone. */
     static int volume(Context context) {
         return prefs(context).getInt("volume", 70);
@@ -69,6 +73,7 @@ public class MorningBrief extends BroadcastReceiver {
     // ---- The daily alarm ----
 
     static void schedule(Context context) {
+        WeeklyReview.schedule(context); // the same moments: start, restart, update, clock change
         AlarmManager am = context.getSystemService(AlarmManager.class);
         if (am == null) return;
         PendingIntent pi = PendingIntent.getBroadcast(context, 41,
@@ -95,26 +100,36 @@ public class MorningBrief extends BroadcastReceiver {
         if (!ACTION_BRIEF.equals(intent.getAction())) return;
         schedule(context); // tomorrow's
         if (!prefs(context).getBoolean("on", false) || !RemindersWidgetProvider.hasList(context)) return;
-        String quiet = !prefs(context).getBoolean("speak", true) ? "reading aloud is switched off"
-                : today(context).isEmpty() ? "nothing on today" : quietReason(context);
+        announce(context, "morning brief", NOTIFY_ID, BriefService.ACTION_READ,
+                today(context).isEmpty() ? "nothing on today" : quietReason(context), MorningBrief::notification);
+    }
+
+    interface Maker {
+        Notification make(Context context, boolean reading);
+    }
+
+    /** Reads aloud when quiet is "", else only shows the notification, and logs which and why. */
+    static void announce(Context context, String what, int notifyId, String readAction, String quiet, Maker maker) {
         if (quiet.isEmpty()) {
             try {
-                context.startForegroundService(BriefService.intent(context, BriefService.ACTION_READ));
-                Reminders.log(context, "morning brief: reading aloud");
+                context.startForegroundService(BriefService.intent(context, readAction));
+                Reminders.log(context, what + ": reading aloud");
                 return;
             } catch (RuntimeException e) {
                 // Android said no to starting from the background: the notification still has "Read aloud".
-                Reminders.log(context, "morning brief: couldn't read aloud (" + e.getClass().getSimpleName() + ")");
+                Reminders.log(context, what + ": couldn't read aloud (" + e.getClass().getSimpleName() + ")");
             }
         } else {
-            Reminders.log(context, "morning brief: notification only, " + quiet);
+            Reminders.log(context, what + ": notification only, " + quiet);
         }
         NotificationManager nm = context.getSystemService(NotificationManager.class);
-        if (nm != null) nm.notify(NOTIFY_ID, notification(context, false));
+        if (nm != null) nm.notify(notifyId, maker.make(context, false));
     }
 
     /** Why it shouldn't talk right now, or "" if it may. */
-    private static String quietReason(Context context) {
+    static String quietReason(Context context) {
+        if (!speaks(context)) return "reading aloud is switched off";
+        channel(context);
         AudioManager audio = context.getSystemService(AudioManager.class);
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         if (audio == null || nm == null) return "no sound service";
@@ -143,13 +158,6 @@ public class MorningBrief extends BroadcastReceiver {
     }
 
     static Notification notification(Context context, boolean reading) {
-        NotificationManager nm = context.getSystemService(NotificationManager.class);
-        if (nm != null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL, "Morning brief", NotificationManager.IMPORTANCE_DEFAULT);
-            ch.setDescription("What's on today, once a day");
-            nm.createNotificationChannel(ch);
-        }
-        boolean malay = malay(context);
         List<ReminderBuckets.Note> today = today(context);
         StringBuilder lines = new StringBuilder();
         java.text.DateFormat clock = android.text.format.DateFormat.getTimeFormat(context);
@@ -163,13 +171,31 @@ public class MorningBrief extends BroadcastReceiver {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         .putExtra(RemindersWidgetProvider.EXTRA_OPEN_NOTE, OPEN_TODAY),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return build(context, reading, BriefText.title(today.size(), malay(context)), lines.toString(), open,
+                "echovault-brief", BriefService.ACTION_READ, 44);
+    }
+
+    /** One category for both, so its sound and Override Do Not Disturb settings cover both. */
+    private static void channel(Context context) {
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        NotificationChannel ch = new NotificationChannel(CHANNEL, "Morning brief and weekly review", NotificationManager.IMPORTANCE_DEFAULT);
+        ch.setDescription("What's on today, and once a week the notes with no time");
+        nm.createNotificationChannel(ch);
+    }
+
+    /** lines is empty when there's nothing to read. */
+    static Notification build(Context context, boolean reading, String title, String lines, PendingIntent open,
+                              String group, String readAction, int readCode) {
+        channel(context);
+        boolean malay = malay(context);
         Notification.Builder b = new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.w_ic_reminders)
-                .setContentTitle(BriefText.title(today.size(), malay))
-                .setContentText(today.isEmpty() ? "" : lines.toString().split("\n")[0])
-                .setStyle(new Notification.BigTextStyle().bigText(lines.toString()))
+                .setContentTitle(title)
+                .setContentText(lines.split("\n")[0])
+                .setStyle(new Notification.BigTextStyle().bigText(lines))
                 .setCategory(Notification.CATEGORY_REMINDER)
-                .setGroup("echovault-brief")
+                .setGroup(group)
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(!reading)
                 .setContentIntent(open);
@@ -178,9 +204,9 @@ public class MorningBrief extends BroadcastReceiver {
                     PendingIntent.getService(context, 43, BriefService.intent(context, BriefService.ACTION_STOP),
                             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
-        } else if (!today.isEmpty()) {
+        } else if (!lines.isEmpty()) {
             b.addAction(new Notification.Action.Builder(null, malay ? "Baca kuat" : "Read aloud",
-                    PendingIntent.getForegroundService(context, 44, BriefService.intent(context, BriefService.ACTION_READ),
+                    PendingIntent.getForegroundService(context, readCode, BriefService.intent(context, readAction),
                             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
         }
         return b.build();

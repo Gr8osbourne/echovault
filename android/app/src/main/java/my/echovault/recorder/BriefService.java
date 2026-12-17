@@ -1,5 +1,6 @@
 package my.echovault.recorder;
 
+import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Context;
@@ -18,9 +19,10 @@ import android.speech.tts.UtteranceProgressListener;
 import java.time.ZoneId;
 import java.util.Locale;
 
-/** Reads the morning brief aloud with the phone's own voice, then leaves the notification behind. */
+/** Reads the morning brief or the weekly review aloud with the phone's own voice, then leaves the notification behind. */
 public class BriefService extends Service {
     static final String ACTION_READ = "my.echovault.recorder.action.BRIEF_READ";
+    static final String ACTION_READ_REVIEW = "my.echovault.recorder.action.REVIEW_READ";
     static final String ACTION_STOP = "my.echovault.recorder.action.BRIEF_STOP";
     private static final long MAX_MS = 2 * 60_000L;
 
@@ -30,6 +32,7 @@ public class BriefService extends Service {
     private TextToSpeech tts;
     private AudioFocusRequest focus;
     private boolean reading = false;
+    private boolean review = false; // the weekly review, else the morning brief
     private int volumeBefore = -1; // -1: not raised
     private int volumeRaised = -1;
 
@@ -44,12 +47,14 @@ public class BriefService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null || !ACTION_READ.equals(intent.getAction())) {
+        String action = intent == null ? null : intent.getAction();
+        if (!ACTION_READ.equals(action) && !ACTION_READ_REVIEW.equals(action)) {
             finish();
             return START_NOT_STICKY;
         }
+        if (!reading) review = ACTION_READ_REVIEW.equals(action); // the one being read finishes first
         try {
-            startForeground(MorningBrief.NOTIFY_ID, MorningBrief.notification(this, true), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            startForeground(notifyId(), notification(true), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         } catch (RuntimeException e) {
             Reminders.log(this, "morning brief: couldn't start reading (" + e.getClass().getSimpleName() + ")");
             finish();
@@ -67,6 +72,14 @@ public class BriefService extends Service {
             }
         }));
         return START_NOT_STICKY;
+    }
+
+    private int notifyId() {
+        return review ? WeeklyReview.NOTIFY_ID : MorningBrief.NOTIFY_ID;
+    }
+
+    private Notification notification(boolean talking) {
+        return review ? WeeklyReview.notification(this, talking) : MorningBrief.notification(this, talking);
     }
 
     private void read() {
@@ -90,7 +103,8 @@ public class BriefService extends Service {
             return;
         }
         raiseVolume(audio);
-        String text = BriefText.spoken(MorningBrief.today(this), System.currentTimeMillis(), malay, ZoneId.systemDefault());
+        String text = review ? WeeklyReview.spoken(this, malay)
+                : BriefText.spoken(MorningBrief.today(this), System.currentTimeMillis(), malay, ZoneId.systemDefault());
         tts.playSilentUtterance(1200, TextToSpeech.QUEUE_FLUSH, "pause"); // let the notification sound finish
         if (tts.speak(text, TextToSpeech.QUEUE_ADD, null, "brief") != TextToSpeech.SUCCESS) finish();
     }
@@ -160,7 +174,7 @@ public class BriefService extends Service {
             reading = false;
             stopForeground(STOP_FOREGROUND_DETACH);
             NotificationManager nm = getSystemService(NotificationManager.class);
-            if (nm != null) nm.notify(MorningBrief.NOTIFY_ID, MorningBrief.notification(this, false));
+            if (nm != null) nm.notify(notifyId(), notification(false));
         }
         stopSelf();
     }

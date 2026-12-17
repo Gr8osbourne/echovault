@@ -20,4 +20,15 @@
     <string name="reminders_icon">Reminders, %1$d today</string>
     <string name="reminders_done">Done: %1$s</string>
     <string name="reminders_close">Close</string>
+    <string name="review_title">Notes with no time</string>
+    <string name="review_ask">What would you like to do with these?</string>
+    <string name="review_none">Nothing waiting.</string>
+    <string name="review_recorded">Recorded %1$s</string>
+    <string name="review_done">Done</string>
+    <string name="review_time">Set a time</string>
+    <string name="review_keep">Just keep it</string>
+    <string name="review_undo">Undo</string>
+    <string name="review_is_done">Done</string>
+    <string name="review_is_kept">Kept as a note. It won\'t come up again.</string>
+    <string name="review_passed">That time has already passed. Pick a later one.</string>
 </resources>

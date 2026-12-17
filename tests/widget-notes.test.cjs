@@ -15,6 +15,10 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
   let ticks = {};
   let brief = null;
   let tried = 0;
+  let review = null;
+  let reviewSet = null;
+  let answers = {};
+  const scheduled = [];
   // Any other call on the bridge answers with nothing.
   const native = new Proxy({
     setWidgetNotes: (json) => { sent = JSON.parse(json); },
@@ -25,7 +29,13 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
     widgetDone: () => JSON.stringify(ticks),
     ackWidgetDone: (json) => { for (const id of Object.keys(JSON.parse(json))) delete ticks[id]; },
     pinRemindersWidget: () => { pinned++; },
-    scheduleReminder() {}, cancelReminder() {}, isOnline: () => false, appVersion: () => '0.22'
+    setReviewNotes: (json) => { review = JSON.parse(json); },
+    reviewSettings: () => '{"on":false,"day":7,"minute":1260}',
+    setReview: (...a) => { reviewSet = a; },
+    tryReview: () => true,
+    reviewAnswers: () => JSON.stringify(answers),
+    ackReviewAnswers: (json) => { for (const id of Object.keys(JSON.parse(json))) delete answers[id]; },
+    scheduleReminder: (id, at) => { scheduled.push([id, at]); }, cancelReminder() {}, isOnline: () => false, appVersion: () => '0.22'
   }, { get: (t, k) => (k in t ? t[k] : () => '') });
   const errors = [];
   const vc = new VirtualConsole();
@@ -105,6 +115,29 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
   open = 'today';
   w.__evOpenFromWidget();
   check('its notification opens Today', d.getElementById('notesTabToday').getAttribute('aria-selected') === 'true');
+  const ids = () => review.notes.map((n) => n.title);
+  check('only notes with no time go to the weekly review', JSON.stringify(ids()) === '["Buy milk"]', review);
+  await add('Idea kedai kopi dekat Bangsar');
+  await add('Beli hadiah untuk mak');
+  check('a place alone is still no time', ids().includes('Idea kedai kopi dekat Bangsar') && ids().length === 3, ids());
+  const [milk, kopi, mak] = ['milk', 'kopi', 'hadiah'].map((t) => review.notes.find((n) => n.title.includes(t)).id);
+  const when = day(3) + 9 * 3600000;
+  answers = { [kopi]: { keep: true }, [mak]: { at: when }, gone: { keep: true } };
+  await w.__evApplyWidgetDone(); await sleep(500);
+  check('"Just keep it" never comes back', JSON.stringify(ids()) === '["Buy milk"]', ids());
+  check('a time set there becomes a reminder', sent.some((n) => n.id === mak && n.at === when) && scheduled.some((x) => x[0] === mak), sent);
+  check('answers are then forgotten', Object.keys(answers).length === 0, answers);
+  ticks = { [milk]: Date.now() };
+  await w.__evApplyWidgetDone(); await sleep(500);
+  check('a done one leaves it', ids().length === 0, ids());
+  open = `note:${kopi}`; w.__scrolledTo = null;
+  w.__evOpenFromWidget();
+  check('a tap on one opens it in the Timeline', d.getElementById('notesTabTimeline').getAttribute('aria-selected') === 'true' && !!d.querySelector(`[data-note-id="${kopi}"]`));
+  set('reviewOn', 'checked', true);
+  set('reviewDay', 'value', '6');
+  check('its settings reach the phone', JSON.stringify(reviewSet) === '[true,6,1260]', reviewSet);
+  set('briefOn', 'checked', false);
+  check('voice settings stay while either is on', !d.getElementById('voiceOptions').classList.contains('hidden'));
   check('no script errors', errors.length === 0, errors);
   console.log(failed ? `${failed} failed` : 'all widget tests passed');
   process.exit(failed ? 1 : 0);

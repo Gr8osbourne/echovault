@@ -99,6 +99,37 @@ public class RemindersWidgetProvider extends AppWidgetProvider {
         updateAll(context);
     }
 
+    /** A note given a time while the page isn't running; the page's next list has it too. */
+    static synchronized void addNote(Context context, String id, long at, String title, String say) {
+        try {
+            JSONArray keep = without(context, id);
+            keep.put(new JSONObject().put("id", id).put("at", at).put("title", title).put("place", "").put("say", say));
+            prefs(context).edit().putString(KEY_NOTES, keep.toString()).apply();
+        } catch (JSONException e) {
+            return;
+        }
+        updateAll(context);
+    }
+
+    static synchronized void removeNote(Context context, String id) {
+        try {
+            prefs(context).edit().putString(KEY_NOTES, without(context, id).toString()).apply();
+        } catch (JSONException e) {
+            return;
+        }
+        updateAll(context);
+    }
+
+    private static JSONArray without(Context context, String id) throws JSONException {
+        JSONArray notes = new JSONArray(prefs(context).getString(KEY_NOTES, "[]"));
+        JSONArray keep = new JSONArray();
+        for (int i = 0; i < notes.length(); i++) {
+            JSONObject o = notes.optJSONObject(i);
+            if (o != null && !id.equals(o.optString("id"))) keep.put(o);
+        }
+        return keep;
+    }
+
     /** The page has marked these notes done: forget the ticks, and the notes until its next list. */
     static synchronized void ackDone(Context context, String json) {
         try {

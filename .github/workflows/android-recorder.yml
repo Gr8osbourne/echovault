@@ -62,9 +62,10 @@ jobs:
         run: |
           NODE_PATH=/tmp/evtest/node_modules node tests/widget-notes.test.cjs index.html
           mkdir -p /tmp/evjava
-          javac -encoding UTF-8 -d /tmp/evjava android/app/src/main/java/my/echovault/recorder/{ReminderBuckets,BriefText}.java tests/*.java
+          javac -encoding UTF-8 -d /tmp/evjava android/app/src/main/java/my/echovault/recorder/{ReminderBuckets,BriefText,ReviewPick}.java tests/*.java
           java -cp /tmp/evjava my.echovault.recorder.ReminderBucketsTest
           java -cp /tmp/evjava my.echovault.recorder.BriefTextTest
+          java -cp /tmp/evjava my.echovault.recorder.ReviewPickTest
 
       # One fixed signing key for every build, so a new version installs over the old one.
       # Android refuses an update signed with another key, and the only way round that is
