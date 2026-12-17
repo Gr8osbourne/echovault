@@ -18,7 +18,7 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
   new Function('tailwind', 'window', script)(sandbox.tailwind, sandbox.window);
   const css = (await postcss([tailwind({ ...sandbox.tailwind.config, content: [{ raw: src }] })]).process('@tailwind base;@tailwind components;@tailwind utilities;', { from: undefined })).css;
   const html = src.replace('<script src="https://cdn.tailwindcss.com"></script>', () => `<script>window.tailwind={}</script><style>${css}</style>`)
-    .replace('      function readChange(raw) {', '      window.__t = { get map() { return graphEngine; }, x: (t) => extractEntities(t) };\n      function readChange(raw) {');
+    .replace('      function readChange(raw) {', '      window.__t = { get st() { return state; }, get map() { return graphEngine; }, x: (t) => extractEntities(t) };\n      function readChange(raw) {');
   const server = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(q.url.startsWith('/index') ? html : ''); }).listen(0);
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox'] });
   const page = await browser.newPage();
@@ -38,7 +38,8 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
       const T = window.__t;
       const mems = all.map((t, i) => ({ id: `n${i}`, createdAt: Date.now() - i * 3600000, transcript: t, entities: T.x(t), links: i > 8 && i < 13 ? [{ targetId: `n${i + 1}` }] : [] }));
       mems.push({ id: 'sf', createdAt: 1, transcript: 'Kopi dengan Khushairi', entities: { places: ['San Francisco Coffee', 'San Francisco Coffee Café in Menara TM'], contacts: ['Khushairi'], times: [], keywords: [] }, links: [] });
-      T.map.open(all.length ? mems : []);
+      T.st.memories = all.length ? mems : [];
+      T.map.open(T.st.memories);
     }, list);
     await sleep(700);
   };
@@ -65,8 +66,11 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
   check('no two nodes overlap', apart === 0, apart);
   const named = await page.evaluate(() => { const m = window.__t.map; return m.nodes.filter((n) => n.kind === 'hub' && (n.hubType !== 'topic' || n.degree > 2) && !m.named.has(n.label)).map((n) => n.label); });
   check('every place, person and big topic has its name', named.length === 0, named);
+  const cut = await page.evaluate(() => [...window.__t.map.cut]);
+  check('no name is cut off by the edge', cut.length === 0, cut);
   const tall = await page.evaluate(() => { const ys = window.__t.map.nodes.map((n) => n.y * window.__t.map.zoom); return Math.max(...ys) - Math.min(...ys); });
   check('it uses the height of the screen', tall > 480, tall);
+  check('every line joins a note to something in it', await page.evaluate(() => window.__t.map.edges.every((e) => e.source.kind === 'memory' && e.target.kind === 'hub')));
   check('two names of one place are one node', await page.evaluate(() => window.__t.map.nodes.filter((n) => /San Francisco/.test(n.label)).length) === 1);
 
   await swipe([[200, 300]], [[200, 700]], 40);
@@ -154,6 +158,27 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
   check('a touch takes over', !(await page.evaluate(() => window.__t.map.fitted)));
   await page.evaluate(() => window.__t.map.close()); await start(texts);
   check('opened again after moving it: fits again', await whole() === 0 && await page.evaluate(() => window.__t.map.fitted));
+  // Into a note and back: the same place and zoom
+  await page.evaluate(() => { const m = window.__t.map; m.close(); document.getElementById('graphModal').classList.add('hidden'); }); await start(texts); await sleep(300);
+  const tapNode = async () => {
+    const p = await page.evaluate(() => { const m = window.__t.map; const { w, h } = m.size(); const q = document.getElementById('brainCanvas').getBoundingClientRect(); const s = m.nodes.map((n) => [m.spot(n, w, h), n.id]).filter(([t]) => t.x > 60 && t.x < w - 80 && t.y > 60 && t.y < h - 260)[0]; return s && [s[0].x + q.left, s[0].y + q.top, s[1]]; });
+    await touch('touchStart', [[p[0], p[1]]]); await lift(); await sleep(350);
+    return p[2];
+  };
+  await swipe([[180, 400], [230, 400]], [[130, 420], [280, 420]]); await lift(); await sleep(100);
+  for (const [name, close] of [['the search ✕', () => page.tap('#clearSearchBtn')], ['the Memories ✕', () => page.tap('#closeNotesBtn')], ['Back', () => page.evaluate(() => window.__evBack())]]) {
+    a = await view();
+    const id = await tapNode();
+    const gone = !(await view()).open;
+    await close(); await sleep(300);
+    b = await view();
+    check(`${name} after a note goes back to the same spot`, gone && b.open && Math.abs(b.x - a.x) < 1 && Math.abs(b.y - a.y) < 1 && b.z === a.z, [gone, a, b]);
+    check('  with that one lit up', await page.evaluate((x) => (window.__t.map.hoveredNode || {}).id === x, id));
+  }
+  await tapNode();
+  await page.tap('#notesTabTimeline'); await sleep(150);
+  await page.evaluate(() => window.__evBack()); await sleep(150);
+  check('after going to a tab, Back is the usual Back', !(await view()).open);
   await page.evaluate(() => window.__t.map.close()); await start([]); await sleep(200);
   check('no script errors', !errors.length, errors);
   console.log(failed ? `${failed} failed` : 'all map tests passed');

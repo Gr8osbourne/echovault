@@ -4185,6 +4185,7 @@
       }
 
       function openNotesDrawer(tab) {
+        state.fromMap = '';
         if (tab) state.notesTab = tab;
         el.notesDrawer.classList.remove('hidden');
         el.notesList.scrollTop = 0;
@@ -4203,6 +4204,7 @@
       }
 
       function clearMemorySearch() {
+        state.fromMap = '';
         state.recallQuery = '';
         state.recallFilterTag = '';
         el.askSearchInput.value = '';
@@ -4218,7 +4220,7 @@
         const ranked = hybridSearchMemories(state.memories, query);
         const what = state.recallFilterTag || `"${query}"`;
         el.notesSubtitle.textContent = ranked.length
-          ? `${ranked.length} ${ranked.length === 1 ? 'note' : 'notes'} for ${what}. Tap ✕ or a tab to go back.`
+          ? `${ranked.length} ${ranked.length === 1 ? 'note' : 'notes'} for ${what}. Tap ✕ to go back${state.fromMap ? ' to the map' : ''}.`
           : `Nothing found for ${what}.`;
         if (!ranked.length) {
           renderNotesEmpty(state.memories.length === 0
@@ -4363,26 +4365,13 @@
               const h = hub(type, label);
               h.degree++;
               note.degree++;
-              edges.push({ source: note, target: h, strength: 0.9 });
+              edges.push({ source: note, target: h });
             };
             const spots = ents.places || [];
             // "San Francisco Coffee" and "San Francisco Coffee Café in Menara TM" are one place here.
             spots.filter((p) => !spots.some((q) => q !== p && p.toLowerCase().startsWith(`${q.toLowerCase()} `))).forEach((p) => link('place', p));
             (ents.contacts || []).forEach((c) => link('contact', c));
             (ents.keywords || []).slice(0, 3).filter((k) => !people.has(k.toLowerCase())).forEach((k) => link('topic', k)); // Riana is a person, not also a topic
-          });
-
-          // Notes about similar things
-          const seen = new Set();
-          memories.forEach((m) => {
-            (m.links || []).forEach((lnk) => {
-              const pair = [m.id, lnk.targetId].sort().join('--');
-              if (seen.has(pair)) return;
-              seen.add(pair);
-              const a = nodeMap.get(m.id);
-              const b = nodeMap.get(lnk.targetId);
-              if (a && b) edges.push({ source: a, target: b, strength: 0.35, dashed: true });
-            });
           });
 
           for (const n of nodeMap.values()) n.radius = n.kind !== 'hub' ? 11 : n.hubType === 'topic' ? Math.min(24, 10 + n.degree * 2.5) : Math.min(26, 15 + n.degree * 2);
@@ -4409,11 +4398,11 @@
               a.vx -= fx; a.vy -= fy; b.vx += fx; b.vy += fy;
             }
           }
-          for (const { source: a, target: b, dashed, strength } of this.edges) {
+          for (const { source: a, target: b } of this.edges) {
             const dx = b.x - a.x;
             const dy = b.y - a.y;
             const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-            const pull = (dist - (dashed ? 125 : 88)) * 0.034 * strength * heat;
+            const pull = (dist - 88) * 0.03 * heat;
             const fx = (dx / dist) * pull;
             const fy = (dy / dist) * pull;
             a.vx += fx; a.vy += fy; b.vx -= fx; b.vy -= fy;
@@ -4546,19 +4535,18 @@
           for (const n of this.nodes) if (this.shown(n)) at.set(n, this.spot(n, w, h));
           const color = (n) => MAP_KINDS[this.kindOf(n)][theme];
 
+          // One kind of line: this note mentions that. (Similar notes meet at what they share.)
           ctx.lineWidth = 1.6;
           for (const e of this.edges) {
             const a = at.get(e.source);
             const b = at.get(e.target);
             if (!a || !b) continue;
             ctx.beginPath();
-            ctx.setLineDash(e.dashed ? [3, 5] : []);
-            ctx.strokeStyle = `${color(e.target)}${e.dashed ? '73' : '66'}`;
+            ctx.strokeStyle = `${color(e.target)}66`;
             ctx.moveTo(a.x, a.y);
             ctx.lineTo(b.x, b.y);
             ctx.stroke();
           }
-          ctx.setLineDash([]);
 
           const visible = [...at].filter(([, s]) => s.x > -60 && s.x < w + 60 && s.y > -60 && s.y < h + 60);
           for (const [n, s] of visible) {
@@ -4589,6 +4577,7 @@
           // Names, the most connected first; one that would cover something waits until you zoom in.
           const rank = (n) => (n === this.hoveredNode ? 1000 : 0) + (n.kind === 'hub' ? 100 + n.degree * 10 + (n.hubType === 'topic' ? 0 : 25) : 0);
           this.named = new Set();
+          this.cut = new Set();
           const taken = visible.map(([n, s]) => ({ n, l: s.x - s.r, r: s.x + s.r, t: s.y - s.r, b: s.y + s.r }));
           ctx.textAlign = 'center';
           ctx.textBaseline = 'top';
@@ -4601,13 +4590,18 @@
             ctx.font = n.kind === 'hub' ? `600 13px ${font}` : `12px ${font}`;
             const half = ctx.measureText(name).width / 2 + 2;
             // Under it, else above, right or left of it
-            const free = [[s.x, s.y + s.r + 4], [s.x, s.y - s.r - 19], [s.x + s.r + half + 4, s.y - 7], [s.x - s.r - half - 4, s.y - 7]]
-              .map(([x, t]) => ({ x, l: x - half, r: x + half, t, b: t + 15 }))
-              .filter((q) => !taken.some((o) => o.n !== n && o.l < q.r && o.r > q.l && o.t < q.b && o.b > q.t));
+            const mid = s.x < 0 || s.x > w ? s.x : Math.max(half + 4, Math.min(w - half - 4, s.x)); // slid in from the edge
+            const spots = [[mid, s.y + s.r + 4], [mid, s.y - s.r - 19], [s.x + s.r + half + 4, s.y - 7], [s.x - s.r - half - 4, s.y - 7]]
+              .map(([x, t]) => ({ x, l: x - half, r: x + half, t, b: t + 15 }));
+            const clear = (q, others) => !others.some((o) => o.n !== n && o.l < q.r && o.r > q.l && o.t < q.b && o.b > q.t);
+            let free = spots.filter((q) => clear(q, taken));
+            // Places, people and big topics may cover a corner of a neighbour, but never another name.
+            if (!free.length && n.kind === 'hub' && (n.hubType !== 'topic' || n.degree > 2)) free = spots.filter((q) => clear(q, taken.filter((o) => !o.n)));
             const box = free.find((q) => q.l >= 2 && q.r <= w - 2) || free[0]; // whole on the screen if it can be
             if (!box) continue;
             taken.push(box);
             this.named.add(n.label);
+            if (box.l < 0 || box.r > w) this.cut.add(n.label);
             ctx.strokeText(name, box.x, box.t);
             ctx.fillStyle = n.kind === 'hub' ? textColor : evHex('muted');
             ctx.fillText(name, box.x, box.t);
@@ -4649,15 +4643,17 @@
           if (this.heat || this.glide || this.fling) this.redraw();
         },
 
-        open(memories) {
+        /** Fitted to the screen; or, with backTo, as it was left to look at that node. */
+        open(memories, backTo = '') {
           this.isOpen = true;
           this.fling = this.glide = this.hoveredNode = this.draggingNode = null;
           this.buildFromMemories(memories);
           el.graphModal.classList.remove('hidden');
           renderMapLegend();
           // Laid out before it shows, so nothing swims about under the finger.
-          this.fitted = true;
-          this.heat = this.nodes.length && this.nodes.every((n) => this.places.has(n.id)) ? 0 : 1;
+          this.fitted = !backTo;
+          this.heat = this.nodes.every((n) => this.places.has(n.id)) ? 0 : backTo ? 0.2 : 1;
+          this.hoveredNode = this.nodes.find((n) => n.id === backTo) || null; // lit up until the next touch
           const box = el.brainCanvas.parentElement.getBoundingClientRect();
           this.shape = Math.max(0.5, Math.min(2.1, box.height / Math.max(1, box.width)));
           const start = performance.now();
@@ -4672,6 +4668,16 @@
           this.nodes.forEach((n) => this.places.set(n.id, { x: n.x, y: n.y }));
         }
       };
+
+      // A note opened from the map: closing it goes back to the map, right where it was.
+      function backToMap() {
+        const id = state.fromMap;
+        if (!id || el.notesDrawer.classList.contains('hidden')) return false;
+        stopActiveAudioPlayback();
+        clearMemorySearch();
+        graphEngine.open(state.memories, id);
+        return true;
+      }
 
       const mapIcons = {};
       function mapIcon(kind) { return mapIcons[kind] || (mapIcons[kind] = new Path2D(MAP_ICONS[kind])); }
@@ -6506,6 +6512,7 @@
         if (sheet && !sheet.classList.contains('hidden')) { sheet.classList.add('hidden'); return true; }
         if (graphEngine.isOpen) { graphEngine.close(); el.graphModal.classList.add('hidden'); return true; }
         if (!el.actionToast.classList.contains('hidden')) { el.actionToast.classList.add('hidden'); return true; }
+        if (backToMap()) return true;
         if (!el.notesDrawer.classList.contains('hidden') && state.recallQuery) { stopActiveAudioPlayback(); clearMemorySearch(); return true; }
         if (!el.notesDrawer.classList.contains('hidden')) { stopActiveAudioPlayback(); el.notesDrawer.classList.add('hidden'); return true; }
         if (state.isRecording) { stopRecording(); return true; }
@@ -6703,6 +6710,7 @@
           if (!q) return clearMemorySearch();
           state.recallQuery = q;
           state.recallFilterTag = '';
+          state.fromMap = ''; // a search of their own
           el.notesList.scrollTop = 0;
           renderNotes();
         }, 220);
@@ -6714,10 +6722,10 @@
           el.askSearchInput.blur();
         }
       });
-      document.getElementById('clearSearchBtn').addEventListener('click', clearMemorySearch);
+      document.getElementById('clearSearchBtn').addEventListener('click', () => { if (!backToMap()) clearMemorySearch(); });
 
       // Memory Web Graph Modal & Canvas Interactions
-      el.openGraphBtn.addEventListener('click', () => graphEngine.open(state.memories));
+      el.openGraphBtn.addEventListener('click', () => { state.fromMap = ''; graphEngine.open(state.memories); });
       el.openNotesBtn.addEventListener('click', () => openNotesDrawer());
 
       // ⚙ Settings sheet, and the Capture | Memories tabs at the bottom.
@@ -6741,18 +6749,20 @@
       new MutationObserver(syncTabBar).observe(el.recallDrawer, { attributes: true, attributeFilter: ['class'] });
       syncTabBar();
       el.closeNotesBtn.addEventListener('click', () => {
+        if (backToMap()) return;
         stopActiveAudioPlayback();
         el.notesDrawer.classList.add('hidden');
       });
       el.notesDrawer.addEventListener('click', (e) => {
         if (e.target === el.notesDrawer) {
+          if (backToMap()) return;
           stopActiveAudioPlayback();
           el.notesDrawer.classList.add('hidden');
         }
       });
-      el.notesTabToday.addEventListener('click', () => { state.notesTab = 'today'; state.recallQuery = ''; state.recallFilterTag = ''; el.askSearchInput.value = ''; el.notesList.scrollTop = 0; renderNotes(); });
-      el.notesTabTimeline.addEventListener('click', () => { state.notesTab = 'timeline'; state.recallQuery = ''; state.recallFilterTag = ''; el.askSearchInput.value = ''; el.notesList.scrollTop = 0; renderNotes(); });
-      el.notesTabAgenda.addEventListener('click', () => { state.notesTab = 'agenda'; state.recallQuery = ''; state.recallFilterTag = ''; el.askSearchInput.value = ''; el.notesList.scrollTop = 0; renderNotes(); });
+      el.notesTabToday.addEventListener('click', () => { state.notesTab = 'today'; state.fromMap = ''; state.recallQuery = ''; state.recallFilterTag = ''; el.askSearchInput.value = ''; el.notesList.scrollTop = 0; renderNotes(); });
+      el.notesTabTimeline.addEventListener('click', () => { state.notesTab = 'timeline'; state.fromMap = ''; state.recallQuery = ''; state.recallFilterTag = ''; el.askSearchInput.value = ''; el.notesList.scrollTop = 0; renderNotes(); });
+      el.notesTabAgenda.addEventListener('click', () => { state.notesTab = 'agenda'; state.fromMap = ''; state.recallQuery = ''; state.recallFilterTag = ''; el.askSearchInput.value = ''; el.notesList.scrollTop = 0; renderNotes(); });
       const closeMap = () => {
         graphEngine.close();
         el.graphModal.classList.add('hidden');
@@ -6775,6 +6785,8 @@
         closeMap();
         if (n.kind === 'hub') openRecallDrawer(n.label, `${n.hubType}: ${n.label}`);
         else openRecallDrawer(n.memory.transcript.split(/\s+/).slice(0, 4).join(' '), 'Selected Memory');
+        state.fromMap = n.id;
+        renderNotes();
       };
       const twoFingers = () => {
         const [a, b] = [...mapTouch.fingers.values()];
@@ -6787,6 +6799,7 @@
         T.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         graphEngine.fling = graphEngine.glide = null;
         graphEngine.fitted = false;
+        if (graphEngine.hoveredNode) { graphEngine.hoveredNode = null; graphEngine.redraw(); }
         T.trail = [];
         if (T.fingers.size === 2) {
           const now = twoFingers();
