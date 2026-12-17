@@ -566,6 +566,21 @@
           <option value="2880">🔔 2 days before</option>
         </select>
           <button id="checkRemindersBtn" type="button" class="w-full px-3 py-2 rounded-lg text-sm font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-text transition">Check phone reminders</button>
+          <button id="addRemindersWidgetBtn" type="button" class="hidden w-full px-3 py-2 rounded-lg text-sm font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-text transition">Add Reminders icon to home screen</button>
+          <div id="briefSettings" class="hidden space-y-2">
+            <p class="text-[11px] uppercase tracking-wider text-ev-muted pt-2">Morning brief</p>
+            <label class="flex items-center justify-between gap-3 text-sm text-ev-text"><span>Tell me what's on today</span><input id="briefOn" type="checkbox" class="w-5 h-5 shrink-0"></label>
+            <div id="briefOptions" class="hidden space-y-2">
+              <label class="flex items-center justify-between gap-3 text-sm text-ev-text"><span>Every day at</span><input id="briefTime" type="time" class="rounded-lg bg-ev-bg border border-ev-border px-2 py-2 text-ev-text"></label>
+              <label class="flex items-center justify-between gap-3 text-sm text-ev-text"><span>Read a short summary aloud</span><input id="briefSpeak" type="checkbox" class="w-5 h-5 shrink-0"></label>
+              <select id="briefLang" aria-label="Language of the brief" class="w-full px-3 py-2 rounded-lg text-sm font-medium bg-ev-surface border border-ev-border text-ev-text">
+                <option value="ms">Bahasa Melayu</option>
+                <option value="en">English</option>
+              </select>
+              <p class="text-xs text-ev-muted">The notification lists every note in full. On silent, vibrate or Do Not Disturb you only get the notification.</p>
+              <button id="briefTryBtn" type="button" class="w-full px-3 py-2 rounded-lg text-sm font-medium bg-ev-surface border border-ev-border text-ev-text hover:bg-ev-surfaceHover transition">🔊 Hear it now</button>
+            </div>
+          </div>
         </div>
         <p class="text-[11px] uppercase tracking-wider text-ev-muted pt-2">Your notes</p>
         <div class="grid grid-cols-2 gap-2">
@@ -883,7 +898,7 @@
           return new Promise((resolve, reject) => {
             const tx = db.transaction(STORE_NAME, 'readwrite');
             const req = tx.objectStore(STORE_NAME).put(memory);
-            req.onsuccess = () => resolve(memory);
+            req.onsuccess = () => { widgetNoteChanged(memory); resolve(memory); };
             req.onerror = () => reject(req.error);
           });
         },
@@ -893,7 +908,7 @@
             const tx = db.transaction(STORE_NAME, 'readwrite');
             const store = tx.objectStore(STORE_NAME);
             memories.forEach((m) => store.put(m));
-            tx.oncomplete = () => resolve();
+            tx.oncomplete = () => { memories.forEach(widgetNoteChanged); resolve(); };
             tx.onerror = () => reject(tx.error);
           });
         },
@@ -911,7 +926,7 @@
           return new Promise((resolve, reject) => {
             const tx = db.transaction(STORE_NAME, 'readwrite');
             const req = tx.objectStore(STORE_NAME).delete(id);
-            req.onsuccess = () => resolve();
+            req.onsuccess = () => { widgetNoteChanged({ id }); resolve(); };
             req.onerror = () => reject(req.error);
           });
         }
@@ -1770,6 +1785,175 @@
         if (syncPhoneReminder(mem, opts)) await dbApi.put(mem);
       }
 
+      /* ---------- Reminders widget (Android app only) ----------
+       * The home-screen icon and its floating list can't read IndexedDB, so it gets a small list: every note with a
+       * time from today on that isn't done and whose reminder isn't turned off. Phone side:
+       * RemindersWidgetProvider and RemindersPopupActivity, which split it into today / tomorrow / 2 days / 1 week / 1 month. */
+      const widgetNotes = new Map(); // note id -> { id, at, title, place, say }
+      const WIDGET_MAX_NOTES = 200;
+      let widgetPushTimer = null;
+      let widgetLastSent = null;
+
+      function canFeedWidget() {
+        return !!(window.EchoVaultNative && window.EchoVaultNative.setWidgetNotes);
+      }
+
+      // When the note's event is: the same order of trust as reminderTimesFor, but a time earlier
+      // today still counts (a past reminder has no reminderAt any more).
+      function widgetEventAt(mem) {
+        if (mem.reminderAt) return mem.reminderAt;
+        const t = ((mem.entities && mem.entities.times) || [])[0] || '';
+        if (!t && !mem.eventAt) return null;
+        const relative = !mem.timeEdited && relativeKind(t) === 'short';
+        const at = mem.eventAt && !relative ? new Date(mem.eventAt) : parseNaturalTimeToDate(t, mem.createdAt || Date.now());
+        return at && !isNaN(at.getTime()) ? at.getTime() : null;
+      }
+
+      function setWidgetNote(mem) {
+        const at = mem.doneAt || mem.reminderOff ? null : widgetEventAt(mem);
+        if (!at) { widgetNotes.delete(mem.id); return; }
+        widgetNotes.set(mem.id, {
+          id: mem.id,
+          at,
+          title: (mem.transcript || '').replace(/\s+/g, ' ').trim().slice(0, 140),
+          place: ((mem.entities && mem.entities.places) || [])[0] || '',
+          say: noteHint(mem)
+        });
+      }
+
+      // One note was saved or deleted ({ id } alone). Never lets a widget problem break a save.
+      function widgetNoteChanged(mem) {
+        if (!canFeedWidget() || !mem) return;
+        try { setWidgetNote(mem); } catch (err) { console.warn('Widget note skipped:', err); }
+        queueWidgetPush();
+      }
+
+      function rebuildWidgetNotes(all) {
+        if (!canFeedWidget()) return;
+        widgetNotes.clear();
+        all.forEach((m) => { try { setWidgetNote(m); } catch (err) { console.warn('Widget note skipped:', err); } });
+        queueWidgetPush();
+      }
+
+      function queueWidgetPush() {
+        clearTimeout(widgetPushTimer);
+        widgetPushTimer = setTimeout(() => {
+          const from = startOfDay(new Date()).getTime();
+          const list = [...widgetNotes.values()].filter((n) => n.at >= from).sort((a, b) => a.at - b.at).slice(0, WIDGET_MAX_NOTES);
+          const json = JSON.stringify(list);
+          if (json === widgetLastSent) return;
+          try { window.EchoVaultNative.setWidgetNotes(json); widgetLastSent = json; } catch (_) {}
+        }, 150);
+      }
+
+      // ⚙ Settings › Morning brief. The phone keeps the settings, so it works with the app closed.
+      function setUpBriefSettings() {
+        const N = window.EchoVaultNative;
+        if (!N.setBrief) return;
+        const $ = (id) => document.getElementById(id);
+        let s = { on: false, minute: 450, speak: true, lang: 'ms' };
+        try { s = { ...s, ...JSON.parse(N.briefSettings()) }; } catch (_) {}
+        const two = (n) => String(n).padStart(2, '0');
+        $('briefSettings').classList.remove('hidden');
+        $('briefOn').checked = s.on;
+        $('briefTime').value = `${two(Math.floor(s.minute / 60))}:${two(s.minute % 60)}`;
+        $('briefSpeak').checked = s.speak;
+        $('briefLang').value = s.lang;
+        const show = () => $('briefOptions').classList.toggle('hidden', !$('briefOn').checked);
+        show();
+        const save = () => {
+          const t = /^(\d{1,2}):(\d{2})/.exec($('briefTime').value);
+          if (t) s.minute = Number(t[1]) * 60 + Number(t[2]); // a cleared time keeps the last one
+          s.on = $('briefOn').checked;
+          s.speak = $('briefSpeak').checked;
+          s.lang = $('briefLang').value;
+          N.setBrief(s.on, s.minute, s.speak, s.lang);
+          show();
+        };
+        ['briefOn', 'briefTime', 'briefSpeak', 'briefLang'].forEach((id) => $(id).addEventListener('change', save));
+        $('briefTryBtn').addEventListener('click', () => N.tryBrief());
+      }
+
+      // A few words on what a note is for, for the spoken morning brief. Gemini's short title when
+      // the note has one, else the note cut down here on the phone. Only spoken: the note itself, the
+      // list and the notification keep the person's own words.
+      const HINT_MAX_WORDS = 7;
+      function noteHint(mem) {
+        const title = mem.eventTitle && (!mem.eventTitleOf || mem.eventTitleOf === mem.transcript) ? mem.eventTitle : '';
+        const times = (mem.entities && mem.entities.times) || [];
+        return shortenToHint(title, times) || shortenToHint(mem.transcript, times);
+      }
+
+      const HINT_OPENERS = /^(?:(?:(?:i|we) (?:think|guess)|(?:aku|saya) rasa|rasanya)\b\s*(?:that\b\s*)?|(?:ok(?:ay)?|so|well|um+|uh+|err?|hmm+|alright|hey|hi|hello|eh|ha|jadi|please|tolong|and|then|dan|lepas tu|also|maybe|mungkin|just)\b[\s,]*|(?:remind me|ingatkan (?:aku|saya|i))\b(?:\s+(?:to|about|that|untuk|yang|supaya)\b)?\s*|(?:don't|do not|dont) forget\b(?:\s+(?:to|about)\b)?\s*|jangan lupa\b(?:\s+(?:untuk|nak)\b)?\s*|(?:(?:i|we)(?:'ll|'ve)?|aku|saya|kita|kami)\s+(?:(?:need|have|want|got|wanna|gotta|must|should|will|am going|perlu|kena|nak|mahu|mesti|akan|ada)\b\s*(?:to\b)?\s*)+|(?:perlu|kena|nak|mesti|need to|have to)\b\s*)/i;
+      const HINT_ACTION = /\b(?:call|meet|pay|buy|send|email|reply|submit|finish|prepare|check|book|pick up|collect|renew|visit|review|follow up|bring|fix|clean|meeting|lunch|dinner|appointment|jumpa|bayar|beli|hantar|ambil|telefon|balas|siapkan|semak|tempah|pergi|bawa|renew|cuci|mesyuarat|temu ?janji|majlis|kenduri)\b/i;
+      // Where the reason or a side remark starts: the hint stops before it.
+      const HINT_TAIL = /\s+(?:because|since|so that|so|but|which|and then|sebab|kerana|supaya|tapi|tetapi|lepas tu|kemudian|then|after that)\s+.*$/i;
+
+      function shortenToHint(raw, times) {
+        let text = (raw || '').replace(/\s+/g, ' ').trim();
+        if (!text) return '';
+        // "esok" read out on the day itself would be wrong, and the first note's time is said anyway.
+        times.forEach((t) => {
+          const at = text.toLowerCase().indexOf(t.toLowerCase());
+          if (at >= 0) text = `${text.slice(0, at).replace(/\b(?:at|by|on|before|pada|pukul|jam|sebelum)\s*$/i, '')} ${text.slice(at + t.length)}`;
+        });
+        text = text
+          .replace(/\b(?:(?:pukul|jam|at)\s+)?\d{1,2}(?:[.:]\d{2})?\s*(?:a\.?m\b\.?|p\.?m\b\.?|pagi\b|petang\b|malam\b|tengah ?hari\b)/gi, ' ')
+          .replace(/\b(?:day after tomorrow|esok|lusa|tomorrow|hari ini|today|tonight|malam ini)\b/gi, ' ')
+          .replace(/\s+([,.!?])/g, '$1')
+          .replace(/\s+/g, ' ');
+        const parts = text.split(/[.!?;,]+(?:\s+|$)/).map((x) => {
+          let part = x.trim();
+          for (let i = 0; i < 5 && HINT_OPENERS.test(part); i++) part = part.replace(HINT_OPENERS, '').trim();
+          return part.replace(HINT_TAIL, '').trim();
+        }).filter((x) => /[\p{L}\d]/u.test(x));
+        const best = parts.find((x) => HINT_ACTION.test(x)) || parts[0] || '';
+        return best.split(' ').slice(0, HINT_MAX_WORDS).join(' ')
+          .replace(/\s+(?:and|or|the|a|an|to|for|with|in|at|on|of|my|dan|atau|untuk|dengan|di|ke|kat|yang|dekat|pada)$/i, '');
+      }
+
+      // Notes ticked in the floating Reminders list while this page wasn't running: mark them done.
+      let applyingWidgetDone = false;
+      async function applyWidgetDone() {
+        const N = window.EchoVaultNative;
+        if (applyingWidgetDone || !N || !N.widgetDone) return;
+        applyingWidgetDone = true;
+        try {
+          const ticks = JSON.parse(N.widgetDone() || '{}');
+          const ids = Object.keys(ticks);
+          if (!ids.length) return;
+          for (const id of ids) {
+            const mem = await dbApi.get(id);
+            if (!mem || mem.doneAt) continue;
+            mem.doneAt = ticks[id];
+            syncPhoneReminder(mem);
+            await dbApi.put(mem);
+          }
+          N.ackWidgetDone(JSON.stringify(ticks)); // only once they're saved
+          await refreshMemoriesFromDb();
+        } catch (err) {
+          console.warn('Widget ticks not applied yet:', err); // they stay on the phone for next time
+        } finally {
+          applyingWidgetDone = false;
+        }
+      }
+
+      // A tap on a note in the floating list opens the Agenda at that note.
+      function openFromWidget() {
+        let what = '';
+        try { what = window.EchoVaultNative.takeWidgetOpen() || ''; } catch (_) {}
+        if (!what) return;
+        document.getElementById('settingsSheet').classList.add('hidden');
+        el.actionToast.classList.add('hidden');
+        state.recallQuery = '';
+        state.recallFilterTag = '';
+        el.askSearchInput.value = '';
+        openNotesDrawer(what === 'today' ? 'today' : 'agenda');
+        if (what === 'agenda' || what === 'today') return;
+        const box = [...el.notesList.querySelectorAll('[data-done-id]')].find((b) => b.dataset.doneId === what);
+        if (box) box.scrollIntoView({ block: 'center' });
+      }
+
       /* ==========================================================================
        * 5. STATE & UI REFERENCES
        * ========================================================================== */
@@ -1933,6 +2117,7 @@
 
       async function refreshMemoriesFromDb() {
         state.memories = await dbApi.getAll();
+        rebuildWidgetNotes(state.memories);
         const total = state.memories.length;
         el.memoryCountBadge.textContent = `${total} ${total === 1 ? 'memory' : 'memories'}`;
 
@@ -4315,7 +4500,7 @@
           'This is a short voice note from a person in Malaysia. They may speak Malay, English, or both mixed together.',
           '1. transcript: write exactly what is said, word for word, in the language each part was spoken. Do not translate, summarise or add anything. Leave out filler sounds like "uh" and "erm". Use normal punctuation and capitals.',
           '2. places: every place where something happens or that someone goes to: venues, buildings, schools, areas or cities, each as one full name with normal capitals (for example "Mid Valley", "Bangsar South", "KLCC", "SMK Sri Aman"). Leave out where a person is from ("I am from Malaysia") and a country on its own ("I am in Malaysia"). Empty list if none.',
-          `3. event: if the note mentions something happening at a time or a reminder, the main one: a short title, its start as local date and time "YYYY-MM-DDTHH:MM", and its place if any. The note was recorded on ${weekday} ${localIso} (${zone}); work out words like "tomorrow", "esok", "Friday" or "in 10 minutes" from that. Between midnight and 4 AM, people say "tomorrow" for the day that has just started, so a note at 00:30 on Wednesday about "tomorrow at 7 PM" means Wednesday 19:00. A time with no am/pm said is usually daytime (3 means 3 PM, 9 means 9 AM). If no time is mentioned, give an empty title and start.`,
+          `3. event: if the note mentions something happening at a time or a reminder, the main one: a title of at most 6 words that says what it is for, in the language spoken, with no day or time in it (for example "Jumpa Ali pasal quotation"), its start as local date and time "YYYY-MM-DDTHH:MM", and its place if any. The note was recorded on ${weekday} ${localIso} (${zone}); work out words like "tomorrow", "esok", "Friday" or "in 10 minutes" from that. Between midnight and 4 AM, people say "tomorrow" for the day that has just started, so a note at 00:30 on Wednesday about "tomorrow at 7 PM" means Wednesday 19:00. A time with no am/pm said is usually daytime (3 means 3 PM, 9 means 9 AM). If no time is mentioned, give an empty title and start.`,
           'Numbers: write each number exactly as said. In Malay, "tiga" is 3 and "tiga puluh" is 30, "sepuluh" is 10, "lima belas" is 15, "dua puluh" is 20, "setengah jam" is half an hour. So "dalam masa tiga minit" is "dalam masa 3 minit", never 30. Listen for "puluh" before writing a multiple of ten. For "in N minutes", "lagi N minit" or "N minit lagi", the start is the recording time plus N minutes.',
           '4. language: "ms", "en" or "mixed".',
           'If nothing is said, give an empty transcript.'
@@ -4454,9 +4639,13 @@
         const at = parseLocalIsoMinute(ev.start);
         delete mem.eventAt;
         delete mem.eventTitle;
+        delete mem.eventTitleOf;
         if (at) {
           mem.eventAt = at.getTime();
-          if (ev.title) mem.eventTitle = String(ev.title).slice(0, 120);
+          if (ev.title) {
+            mem.eventTitle = String(ev.title).slice(0, 120);
+            mem.eventTitleOf = mem.transcript; // an edited note no longer uses it
+          }
           if (!ents.times.length) {
             ents.times = [at.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })];
           }
@@ -5444,6 +5633,12 @@
         if (canSetPhoneReminders()) {
           document.getElementById('reminderSettingsRow').classList.remove('hidden');
           document.getElementById('checkRemindersBtn').addEventListener('click', openReminderCheck);
+          if (window.EchoVaultNative.pinRemindersWidget) {
+            const addWidget = document.getElementById('addRemindersWidgetBtn');
+            addWidget.classList.remove('hidden');
+            addWidget.addEventListener('click', () => window.EchoVaultNative.pinRemindersWidget());
+          }
+          setUpBriefSettings();
           leadSel.value = String(reminderLeadMinutes());
           leadSel.addEventListener('change', async () => {
             if (leadSel.value === 'check') {
@@ -5887,6 +6082,10 @@
         try {
           await dbApi.init();
           await refreshMemoriesFromDb();
+          await applyWidgetDone();
+          window.__evApplyWidgetDone = applyWidgetDone;
+          window.__evOpenFromWidget = openFromWidget;
+          openFromWidget();
           await takeSharedFiles();
           await pullNativeInbox();
           await refreshEntitiesOnce();

@@ -292,6 +292,59 @@ final class NativeBridge {
         main.post(activity::pinWidget);
     }
 
+    /** Asks the launcher to add the Reminders widget. */
+    @JavascriptInterface
+    public void pinRemindersWidget() {
+        main.post(activity::pinRemindersWidget);
+    }
+
+    /** Notes with a time, for the Reminders widget: [{id, at, title, place}]. */
+    @JavascriptInterface
+    public void setWidgetNotes(String json) {
+        RemindersWidgetProvider.save(activity.getApplicationContext(), json);
+    }
+
+    /** The morning brief's settings: {on, minute (of the day), speak, lang: "ms" or "en"}. */
+    @JavascriptInterface
+    public String briefSettings() {
+        return MorningBrief.settings(activity).toString();
+    }
+
+    @JavascriptInterface
+    public void setBrief(boolean on, int minute, boolean speak, String lang) {
+        MorningBrief.save(activity.getApplicationContext(), on, minute, speak, lang);
+    }
+
+    /** Reads today's brief now, to hear how it sounds. */
+    @JavascriptInterface
+    public void tryBrief() {
+        main.post(() -> {
+            try {
+                activity.startForegroundService(BriefService.intent(activity, BriefService.ACTION_READ));
+            } catch (RuntimeException e) {
+                Toast.makeText(activity, "Couldn't read it aloud just now.", Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    /** Notes ticked in the floating Reminders list and not marked done yet: {id: when}. */
+    @JavascriptInterface
+    public String widgetDone() {
+        return RemindersWidgetProvider.doneTicks(activity).toString();
+    }
+
+    /** The page has saved these ticks ({id: when}). */
+    @JavascriptInterface
+    public void ackWidgetDone(String json) {
+        RemindersWidgetProvider.ackDone(activity.getApplicationContext(), json);
+    }
+
+    /** What a tap on the Reminders widget asked to open ("agenda" or a note id), once; "" if nothing. */
+    @JavascriptInterface
+    public String takeWidgetOpen() {
+        return activity.takeWidgetOpen();
+    }
+
     /** A file the web app "downloads": an .ics opens Calendar's add-event screen; anything else goes to Downloads. */
     @JavascriptInterface
     public void saveFile(String name, String mime, String text) {

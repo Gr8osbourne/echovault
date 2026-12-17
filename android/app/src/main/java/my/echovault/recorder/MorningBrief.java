@@ -1,0 +1,169 @@
+package my.echovault.recorder;
+
+import android.app.AlarmManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.media.AudioManager;
+import android.os.Build;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.time.ZoneId;
+import java.util.List;
+
+/**
+ * Morning brief: once a day, at the time picked in Settings, a notification says what's on today and
+ * (if switched on) the phone reads it aloud. Off until turned on. Everything happens on the phone.
+ */
+public class MorningBrief extends BroadcastReceiver {
+    private static final String PREFS = "echovault_brief";
+    private static final String ACTION_BRIEF = "my.echovault.recorder.action.BRIEF";
+    private static final String CHANNEL = "brief";
+    static final int NOTIFY_ID = 41;
+    static final String OPEN_TODAY = "today";
+
+    // ---- Settings ----
+
+    static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    static boolean malay(Context context) {
+        return !"en".equals(prefs(context).getString("lang", "ms"));
+    }
+
+    static JSONObject settings(Context context) {
+        SharedPreferences p = prefs(context);
+        JSONObject o = new JSONObject();
+        try {
+            o.put("on", p.getBoolean("on", false));
+            o.put("minute", p.getInt("minute", 7 * 60 + 30));
+            o.put("speak", p.getBoolean("speak", true));
+            o.put("lang", p.getString("lang", "ms"));
+        } catch (JSONException ignored) {
+        }
+        return o;
+    }
+
+    static void save(Context context, boolean on, int minute, boolean speak, String lang) {
+        prefs(context).edit().putBoolean("on", on).putInt("minute", Math.max(0, Math.min(1439, minute)))
+                .putBoolean("speak", speak).putString("lang", "en".equals(lang) ? "en" : "ms").apply();
+        schedule(context);
+    }
+
+    // ---- The daily alarm ----
+
+    static void schedule(Context context) {
+        AlarmManager am = context.getSystemService(AlarmManager.class);
+        if (am == null) return;
+        PendingIntent pi = PendingIntent.getBroadcast(context, 41,
+                new Intent(context, MorningBrief.class).setAction(ACTION_BRIEF),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        if (!prefs(context).getBoolean("on", false)) {
+            am.cancel(pi);
+            return;
+        }
+        long at = BriefText.nextAt(System.currentTimeMillis(), prefs(context).getInt("minute", 7 * 60 + 30), ZoneId.systemDefault());
+        try {
+            // Exact, so it comes on time and Android lets it start reading with the app closed.
+            if (Reminders.canExact(context)) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+                return;
+            }
+        } catch (SecurityException ignored) {
+        }
+        am.setWindow(AlarmManager.RTC_WAKEUP, at, 10 * 60_000L, pi);
+    }
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (!ACTION_BRIEF.equals(intent.getAction())) return;
+        schedule(context); // tomorrow's
+        if (!prefs(context).getBoolean("on", false) || !RemindersWidgetProvider.hasList(context)) return;
+        boolean read = prefs(context).getBoolean("speak", true) && !today(context).isEmpty() && mayMakeNoise(context);
+        if (read) {
+            try {
+                context.startForegroundService(BriefService.intent(context, BriefService.ACTION_READ));
+                Reminders.log(context, "morning brief: reading aloud");
+                return;
+            } catch (RuntimeException e) {
+                // Android said no to starting from the background: the notification still has "Read aloud".
+                Reminders.log(context, "morning brief: couldn't read aloud (" + e.getClass().getSimpleName() + ")");
+            }
+        } else {
+            Reminders.log(context, "morning brief: notification only");
+        }
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm != null) nm.notify(NOTIFY_ID, notification(context, false));
+    }
+
+    /** Not on silent, vibrate or Do Not Disturb, not in a call, not recording a note. */
+    private static boolean mayMakeNoise(Context context) {
+        AudioManager audio = context.getSystemService(AudioManager.class);
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (audio == null || nm == null) return false;
+        int filter = nm.getCurrentInterruptionFilter();
+        return audio.getRingerMode() == AudioManager.RINGER_MODE_NORMAL
+                && audio.getMode() == AudioManager.MODE_NORMAL
+                && (filter == NotificationManager.INTERRUPTION_FILTER_ALL || filter == NotificationManager.INTERRUPTION_FILTER_UNKNOWN)
+                && !RecorderService.isRecording();
+    }
+
+    // ---- What it says ----
+
+    static List<ReminderBuckets.Note> today(Context context) {
+        return ReminderBuckets.group(RemindersWidgetProvider.load(context), System.currentTimeMillis(), ZoneId.systemDefault())
+                .get(ReminderBuckets.TODAY);
+    }
+
+    static Notification notification(Context context, boolean reading) {
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm != null) {
+            NotificationChannel ch = new NotificationChannel(CHANNEL, "Morning brief", NotificationManager.IMPORTANCE_DEFAULT);
+            ch.setDescription("What's on today, once a day");
+            nm.createNotificationChannel(ch);
+        }
+        boolean malay = malay(context);
+        List<ReminderBuckets.Note> today = today(context);
+        StringBuilder lines = new StringBuilder();
+        java.text.DateFormat clock = android.text.format.DateFormat.getTimeFormat(context);
+        for (ReminderBuckets.Note n : today) {
+            if (lines.length() > 0) lines.append('\n');
+            lines.append(clock.format(new java.util.Date(n.at))).append("  ")
+                    .append(n.title.isEmpty() ? context.getString(R.string.reminders_untitled) : n.title);
+        }
+        PendingIntent open = PendingIntent.getActivity(context, 42,
+                new Intent(context, MainActivity.class).setAction("my.echovault.recorder.action.OPEN_TODAY")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        .putExtra(RemindersWidgetProvider.EXTRA_OPEN_NOTE, OPEN_TODAY),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification.Builder b = new Notification.Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.w_ic_reminders)
+                .setContentTitle(BriefText.title(today.size(), malay))
+                .setContentText(today.isEmpty() ? "" : lines.toString().split("\n")[0])
+                .setStyle(new Notification.BigTextStyle().bigText(lines.toString()))
+                .setCategory(Notification.CATEGORY_REMINDER)
+                .setGroup("echovault-brief")
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(!reading)
+                .setContentIntent(open);
+        if (reading) {
+            b.addAction(new Notification.Action.Builder(null, malay ? "Berhenti" : "Stop",
+                    PendingIntent.getService(context, 43, BriefService.intent(context, BriefService.ACTION_STOP),
+                            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        } else if (!today.isEmpty()) {
+            b.addAction(new Notification.Action.Builder(null, malay ? "Baca kuat" : "Read aloud",
+                    PendingIntent.getForegroundService(context, 44, BriefService.intent(context, BriefService.ACTION_READ),
+                            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
+        }
+        return b.build();
+    }
+}

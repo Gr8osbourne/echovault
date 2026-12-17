@@ -6,4 +6,18 @@
     <string name="widget_record">Record</string>
     <string name="widget_stop">Tap to stop</string>
     <string name="widget_setup">Set up</string>
+    <string name="reminders_widget_name">EchoVault Reminders</string>
+    <string name="reminders_widget_description">An icon with today\'s count. Tap it for a floating list of your reminders.</string>
+    <string name="reminders_title">Reminders</string>
+    <string name="reminders_today">Today</string>
+    <string name="reminders_tomorrow">Tomorrow</string>
+    <string name="reminders_two_days">In 2 days</string>
+    <string name="reminders_week">Within 1 week</string>
+    <string name="reminders_month">Within 1 month</string>
+    <string name="reminders_none">None</string>
+    <string name="reminders_untitled">Voice note</string>
+    <string name="reminders_open_once">Open EchoVault once to show your reminders here.</string>
+    <string name="reminders_icon">Reminders, %1$d today</string>
+    <string name="reminders_done">Done: %1$s</string>
+    <string name="reminders_close">Close</string>
 </resources>

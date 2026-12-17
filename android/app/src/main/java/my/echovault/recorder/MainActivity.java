@@ -81,9 +81,11 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         RecorderService.createChannels(this);
         Reminders.createChannel(this);
+        MorningBrief.schedule(this);
         // Redraw home-screen widgets with this version's look (also covers an update that the
         // package-replaced broadcast missed).
         try { RecordWidgetProvider.updateAll(this); } catch (Exception ignored) {}
+        try { RemindersWidgetProvider.updateAll(this); } catch (Exception ignored) {}
 
         FrameLayout root = new FrameLayout(this);
         rootView = root;
@@ -158,6 +160,10 @@ public class MainActivity extends Activity {
 
         RecorderService.setOnSavedListener(() -> runOnUiThread(this::pullInbox));
 
+        // Not when Android brings the screen back by itself or from Recents: that repeats an old tap.
+        if (savedInstanceState == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            noteWidgetOpen(getIntent());
+        }
         if (savedInstanceState != null) {
             web.restoreState(savedInstanceState);
         } else {
@@ -166,12 +172,40 @@ public class MainActivity extends Activity {
         askPermissionsIfNeeded();
     }
 
+    // ---- Opened from the Reminders widget ----
+
+    private String widgetOpen = "";
+
+    private synchronized void noteWidgetOpen(Intent intent) {
+        String what = intent == null ? null : intent.getStringExtra(RemindersWidgetProvider.EXTRA_OPEN_NOTE);
+        if (what != null) widgetOpen = what;
+    }
+
+    /** Called by the page (on its own thread) when it's ready to show something. */
+    synchronized String takeWidgetOpen() {
+        String what = widgetOpen;
+        widgetOpen = "";
+        return what;
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        noteWidgetOpen(intent);
+        // If the page is still loading, it asks by itself once its notes are in.
+        web.evaluateJavascript("window.__evOpenFromWidget && window.__evOpenFromWidget()", null);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         web.onResume();
         RecordWidgetProvider.updateAll(this);
-        if (pageReady) pullInbox();
+        if (pageReady) {
+            pullInbox();
+            web.evaluateJavascript("window.__evApplyWidgetDone && window.__evApplyWidgetDone()", null);
+        }
     }
 
     @Override
@@ -297,9 +331,17 @@ public class MainActivity extends Activity {
     }
 
     void pinWidget() {
+        pin(RecordWidgetProvider.class);
+    }
+
+    void pinRemindersWidget() {
+        pin(RemindersWidgetProvider.class);
+    }
+
+    private void pin(Class<?> provider) {
         AppWidgetManager mgr = getSystemService(AppWidgetManager.class);
         if (mgr != null && mgr.isRequestPinAppWidgetSupported()) {
-            mgr.requestPinAppWidget(new ComponentName(this, RecordWidgetProvider.class), null, null);
+            mgr.requestPinAppWidget(new ComponentName(this, provider), null, null);
         } else {
             Toast.makeText(this, "Long-press the home screen, tap Widgets, and find EchoVault.", Toast.LENGTH_LONG).show();
         }
@@ -347,6 +389,7 @@ public class MainActivity extends Activity {
         // Dark theme switched on or off (uiMode is handled here, so the page isn't reloaded).
         if (web != null) web.evaluateJavascript("window.__evApplyTheme && window.__evApplyTheme()", null);
         try { RecordWidgetProvider.updateAll(this); } catch (Exception ignored) {}
+        try { RemindersWidgetProvider.updateAll(this); } catch (Exception ignored) {}
     }
 
     private void applyInsets(View root) {

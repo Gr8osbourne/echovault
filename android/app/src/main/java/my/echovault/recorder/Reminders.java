@@ -158,6 +158,12 @@ public class Reminders extends BroadcastReceiver {
         if (nm != null) nm.cancel(id, 1);
     }
 
+    /** Takes a showing notification away; a waiting alarm is skipped when it goes off (see isDone). */
+    static void dismiss(Context context, String id) {
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(id, 1);
+    }
+
     /** After a restart of the phone, set every reminder that is still ahead again. */
     static void rescheduleAll(Context context) {
         long now = System.currentTimeMillis();
@@ -169,7 +175,7 @@ public class Reminders extends BroadcastReceiver {
                 if (at > now) setAlarm(context, e.getKey(), at);
                 else {
                     // Missed while the phone was off or the app was being updated: show it now.
-                    show(context, e.getKey(), o);
+                    if (!RemindersWidgetProvider.isDone(context, e.getKey())) show(context, e.getKey(), o);
                     edit.remove(e.getKey());
                 }
             } catch (JSONException ex) {
@@ -264,8 +270,10 @@ public class Reminders extends BroadcastReceiver {
                 || AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED.equals(action)) {
             log(context, "phone restarted, app updated or alarm permission changed: setting reminders again");
             rescheduleAll(context);
+            MorningBrief.schedule(context);
             // An app update also brings a new widget look: redraw widgets already on the home screen.
             try { RecordWidgetProvider.updateAll(context); } catch (Exception ignored) {}
+            try { RemindersWidgetProvider.updateAll(context); } catch (Exception ignored) {}
             return;
         }
         if (!ACTION_FIRE.equals(action)) return;
@@ -278,6 +286,10 @@ public class Reminders extends BroadcastReceiver {
         }
         log(context, "alarm went off: " + shortId(id));
         prefs(context).edit().remove(id).apply();
+        if (RemindersWidgetProvider.isDone(context, id)) {
+            log(context, "ticked off in the Reminders list, so not shown: " + shortId(id));
+            return;
+        }
         try {
             show(context, id, new JSONObject(json));
         } catch (JSONException ignored) {

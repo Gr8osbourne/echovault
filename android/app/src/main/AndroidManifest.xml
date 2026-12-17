@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
@@ -39,6 +40,15 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <service
+            android:name=".BriefService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <receiver
+            android:name=".MorningBrief"
+            android:exported="false" />
+
         <receiver
             android:name=".Reminders"
             android:exported="true">
@@ -60,6 +70,30 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/record_widget_info" />
         </receiver>
+
+        <receiver
+            android:name=".RemindersWidgetProvider"
+            android:exported="true"
+            android:label="@string/reminders_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.LOCALE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/reminders_widget_info" />
+        </receiver>
+
+        <activity
+            android:name=".RemindersPopupActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/reminders_title"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:theme="@style/RemindersPopup" />
     </application>
 
     <queries>

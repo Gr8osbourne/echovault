@@ -57,6 +57,15 @@ jobs:
         run: |
           mkdir -p /tmp/evtest && cd /tmp/evtest && npm init -y >/dev/null && npm install --no-audit --no-fund jsdom@24 fake-indexeddb@6 >/dev/null
           NODE_PATH=/tmp/evtest/node_modules node "$GITHUB_WORKSPACE/tests/places.test.cjs" "$GITHUB_WORKSPACE/index.html"
+
+      - name: Test the Reminders list and morning brief
+        run: |
+          NODE_PATH=/tmp/evtest/node_modules node tests/widget-notes.test.cjs index.html
+          mkdir -p /tmp/evjava
+          javac -encoding UTF-8 -d /tmp/evjava android/app/src/main/java/my/echovault/recorder/{ReminderBuckets,BriefText}.java tests/*.java
+          java -cp /tmp/evjava my.echovault.recorder.ReminderBucketsTest
+          java -cp /tmp/evjava my.echovault.recorder.BriefTextTest
+
       # One fixed signing key for every build, so a new version installs over the old one.
       # Android refuses an update signed with another key, and the only way round that is
       # uninstalling, which deletes the notes. The key is never committed to this public repo:

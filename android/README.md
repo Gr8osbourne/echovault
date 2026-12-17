@@ -16,6 +16,19 @@ One app that is EchoVault itself, plus a home-screen widget that records a note 
 - **The widget** (`RecordWidgetProvider` + `RecorderService`, a microphone foreground service) records AAC `.m4a`
   into the app's private `files/inbox/`. When EchoVault is open or next opens, `pullNativeInbox()` adds each new
   recording as a note and runs Whisper on it. No import step.
+- **The Reminders icon** (v0.22, `RemindersWidgetProvider`, 1×1) shows how many reminders are left today. A tap opens a
+  floating list over the home screen (`RemindersPopupActivity`): Today, Tomorrow, In 2 days, Within 1 week (days 3 to 7),
+  Within 1 month (after that, up to the same date next month), each note in one group by its event's time
+  (`ReminderBuckets`). Tap outside, Back or ✕ closes it. Done notes and notes with the reminder off are left out. The page
+  sends the list on every note change (`setWidgetNotes`); it's kept in the app's private preferences. Ticking a note
+  stops its notification at once and waits on the phone (`widgetDone`) until EchoVault next opens, which marks the note
+  done. Tap a note to open it in Agenda. Add the icon from ⚙ Settings › Reminders.
+- **The morning brief** (v0.22, `MorningBrief` + `BriefService` + `BriefText`, off until turned on in ⚙ Settings › Morning
+  brief): once a day at the picked time (7:30 AM at first) a notification lists today's reminders in full and the phone's own
+  voice gives a short rundown in Malay or English: how many, the first with its time, then a few-word hint for up to three
+  more. Hints are Gemini's event title when the note has one, else made on the phone (`noteHint`). Stop button. No Malay voice: Indonesian, else English. On silent, vibrate, Do Not
+  Disturb, in a call or while recording, only the notification shows (with Read aloud). With nothing today it doesn't speak.
+  Free and offline.
 
 Version: `android/VERSION` (shown next to the title, e.g. v0.4). Bump it for each test build.
 

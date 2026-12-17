@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Reminders icon: same size and green square as the Record widget, with today's count on its corner. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_idle"
+    android:padding="4dp">
+
+    <FrameLayout
+        android:layout_width="62dp"
+        android:layout_height="62dp"
+        android:layout_gravity="center">
+
+        <ImageView
+            android:id="@+id/reminders_icon"
+            android:layout_width="54dp"
+            android:layout_height="54dp"
+            android:layout_gravity="center"
+            android:background="@drawable/widget_icon_bg_idle"
+            android:contentDescription="@string/reminders_title"
+            android:padding="12dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/w_ic_reminders" />
+
+        <TextView
+            android:id="@+id/reminders_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="20dp"
+            android:layout_gravity="top|end"
+            android:background="@drawable/widget_badge"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:maxLines="1"
+            android:minWidth="20dp"
+            android:paddingHorizontal="5dp"
+            android:textColor="@color/w_on_brand"
+            android:textSize="11dp"
+            android:visibility="gone" />
+    </FrameLayout>
+</FrameLayout>

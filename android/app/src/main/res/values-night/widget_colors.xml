@@ -9,4 +9,5 @@
     <color name="w_on_error_container">#FFFFDAD6</color>
     <color name="w_error">#FFFFB4AB</color>
     <color name="w_on_error">#FF690005</color>
+    <color name="w_tick">#FF5BD07F</color>
 </resources>
