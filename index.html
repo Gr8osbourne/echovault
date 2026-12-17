@@ -1098,6 +1098,8 @@
           /\b(?:[Aa]t|AT|[Bb]y|BY)\s+(?:[01]?\d|2[0-3])(?::[0-5]\d)?(?![\d:.%])(?!\s*(?:[A-Z]|(?:km|kg|cm|mm|m|rm|ringgit|percent|peratus|degrees?|darjah|people|persons?|orang|places?|shops?|kedai|minit|minutes?|mins?|hours?|hrs?|jam|hari|days?|weeks?|minggu|bulan|months?|tahun|years?|times?|kali)\b))/g,
           /\b\d{1,2}:\d{2}\s*(?:am|pm)?\b/gi,
           /\b(?:tomorrow|tonight|today\s+evening|this\s+evening|this\s+afternoon)\b/gi,
+          // Just the day: "on Friday", "by Monday" (not "last Friday" or "every Monday").
+          /(?<!\b(?:last|every|each|past)\s)\b(?:(?:on|by)\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+(?:morning|afternoon|evening|night))?\b/gi,
           // Bahasa Melayu
           new RegExp(`\\b(?:(?:pagi|petang|malam|tengah\\s*hari)\\s+(?:b?esok|lusa|ni|ini|nanti)|b?esok|lusa|hari\\s+ini|malam\\s+ini|petang\\s+ini|pagi\\s+ini|(?:hari\\s+)?(?:${MALAY_DAY_RE})(?:\\s+(?:depan|ni|ini))?)(?:\\s+(?:pagi|petang|malam|tengah\\s+hari))?(?:\\s+(?:pukul|jam|pkl)\\s+\\d{1,2}(?:[:.]\\d{2})?(?:\\s*(?:am|pm|pagi|petang|malam|tengah\\s+hari))?)?\\b`, 'gi'),
           /\b(?:pukul|jam|pkl)\s+\d{1,2}(?:[:.]\d{2})?(?:\s*(?:am|pm|pagi|petang|malam|tengah\s+hari))?\b/gi,
@@ -1643,30 +1645,68 @@
       }
       // fresh: the note was just transcribed. If its time ("in 3 minutes") came while it was being
       // transcribed, the reminder rings right away instead of being dropped.
+      // ---- When a note's event is ----
+      // A day with no time ("Isnin depan buat FA") is an all-day note: it belongs to the whole day
+      // until a time is set. It comes first on its day and rings once, at 9:00 that morning.
+      const ALL_DAY_RING_HOUR = 9;
+      const CLOCK_RE = /\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s*(?:a\.?m|p\.?m)\b|\b(?:pukul|pkl)\b|\bjam\s+\d|\bat\s+\d{1,2}\b|\bo'?clock\b|\b(?:pagi|petang|malam|tengah ?hari|midnight|noon|morning|afternoon|evening|tonight|breakfast|lunch|dinner|sarapan|subuh|zohor|zuhur|asar|maghrib|isyak?)\b/i;
+      const DAY_RE = /\b(?:esok|lusa|hari ini|today|tomorrow|minggu|week|isnin|selasa|rabu|khamis|jumaat|sabtu|ahad|monday|tuesday|wednesday|thursday|friday|saturday|sunday|days?)\b/i;
+      function saysClock(text) { return CLOCK_RE.test(numberWordsToDigits(String(text || '').toLowerCase())); }
+
+      // Gemini has to put some time on a day: midnight, or the start of a working day.
+      function geminiDayOnly(mem, at) {
+        const text = mem.transcript || '';
+        if (at.getHours() === 0 && at.getMinutes() === 0) return !/\b(?:midnight|tengah malam|12(?:[:.]00)?\s*(?:malam|a\.?m))\b/i.test(numberWordsToDigits(text));
+        if (mem.timeSaid === true || saysClock(text)) return false;
+        return mem.timeSaid === false || (at.getMinutes() === 0 && [7, 8, 9].includes(at.getHours()));
+      }
+
+      // { at: Date, allDay, relative } or null. A time set by hand wins. "In 10 minutes" counts from
+      // when it was said, so the phrase parser does it exactly. Then Gemini's reading, then the parser.
+      function noteEvent(mem) {
+        const times = (mem.entities && mem.entities.times) || [];
+        const t = times[0] || '';
+        if (!t && !mem.eventAt) return null;
+        const made = mem.createdAt || Date.now();
+        let at;
+        let allDay = false;
+        let relative = false;
+        if (mem.timeEdited && mem.eventAt) at = new Date(mem.eventAt);
+        else if (relativeKind(t) === 'short') { at = parseNaturalTimeToDate(t, made); relative = true; }
+        else if (mem.eventAt) { at = new Date(mem.eventAt); allDay = geminiDayOnly(mem, at); }
+        else {
+          // "in 2 days" and "10am" can be two phrases of one time.
+          const clock = saysClock(t) ? '' : times.slice(1).find((x) => saysClock(x) && !DAY_RE.test(x)) || '';
+          at = parseNaturalTimeToDate(clock ? `${t} ${clock}` : t, made);
+          allDay = !clock && !saysClock(t);
+        }
+        if (!at || isNaN(at.getTime())) return null;
+        return { at: allDay ? startOfDay(at) : at, allDay, relative };
+      }
+
       function reminderTimesFor(mem, { fresh = false } = {}) {
         const t = ((mem.entities && mem.entities.times) || [])[0] || '';
-        if (!t && !mem.eventAt) return null;
-        const relative = !mem.timeEdited && relativeKind(t) === 'short';
-        // A time set by hand wins. "In 10 minutes" counts from when it was said, so the phrase
-        // parser does it exactly. Otherwise Gemini's reading of the event beats the phrase parser.
-        const at = mem.timeEdited && mem.eventAt ? new Date(mem.eventAt)
-          : relative ? parseNaturalTimeToDate(t, mem.createdAt || Date.now())
-            : mem.eventAt ? new Date(mem.eventAt) : parseNaturalTimeToDate(t, mem.createdAt || Date.now());
-        if (!at || isNaN(at.getTime())) return null;
+        const ev = noteEvent(mem);
+        if (!ev) return null;
+        const { allDay, relative } = ev;
+        const at = new Date(ev.at);
+        if (allDay) at.setHours(ALL_DAY_RING_HOUR, 0, 0, 0);
         const now = Date.now();
         if (at.getTime() <= now + 30000) {
-          const late = fresh && now - at.getTime() < 2 * 3600000 && mem.reminderRangLate !== at.getTime();
+          const late = fresh && !allDay && now - at.getTime() < 2 * 3600000 && mem.reminderRangLate !== at.getTime();
           return late ? { at: at.getTime(), fire: now, timeText: t, lead: 0, passed: false, own: false, relative: true, late: true } : null;
         }
         // This note's own choice, else the main setting.
         const own = REMINDER_LEAD_CHOICES.includes(mem.reminderLeadMin) || mem.reminderLeadMin === 0 ? mem.reminderLeadMin : null;
-        const lead = relative ? 0 : (own !== null ? own : reminderLeadMinutes());
+        // All day: "1 hour before" means nothing, but a day or two before still does.
+        const chosen = own !== null ? own : reminderLeadMinutes();
+        const lead = relative || (allDay && chosen < 1440) ? 0 : chosen;
         let fire = at.getTime() - lead * 60000;
         // The early alert is already past (say, "2 days before" for something tonight):
         // skip it and remind at the event time instead.
         const passed = lead > 0 && fire < now + 30000;
         if (passed) fire = at.getTime();
-        return { at: at.getTime(), fire, timeText: t, lead, passed, own: own !== null, relative };
+        return { at: at.getTime(), fire, timeText: t, lead, passed, own: own !== null, relative, allDay };
       }
 
       function canSetPhoneReminders() {
@@ -1760,7 +1800,7 @@
         let want = off ? null : reminderTimesFor(mem, { fresh });
         // The main 🔔 setting is the default for new notes: a note keeps the lead it got when its
         // reminder was first set, so changing the setting later doesn't move it.
-        if (want && !want.relative && !want.own) {
+        if (want && !want.relative && !want.allDay && !want.own) {
           mem.reminderLeadMin = want.lead;
           want = reminderTimesFor(mem, { fresh });
         }
@@ -1781,7 +1821,9 @@
         mem.reminderLead = want.lead;
         mem.reminderLeadPassed = want.passed;
         if (mem.reminderFireAt === want.fire && mem.reminderAt === want.at) return false;
-        const when = new Date(want.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+        const when = want.allDay
+          ? `${new Date(want.at).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}, all day`
+          : new Date(want.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
         const text = (mem.transcript || '').replace(/\s+/g, ' ').trim();
         const place = ((mem.entities && mem.entities.places) || [])[0];
         const title = text.length > 70 ? `${text.slice(0, 70).trim()}…` : (text || 'EchoVault reminder');
@@ -1830,33 +1872,23 @@
         return !!(window.EchoVaultNative && window.EchoVaultNative.setWidgetNotes);
       }
 
-      // When the note's event is: the same order of trust as reminderTimesFor, but a time earlier
-      // today still counts (a past reminder has no reminderAt any more).
-      function widgetEventAt(mem) {
-        if (mem.reminderAt) return mem.reminderAt;
-        const t = ((mem.entities && mem.entities.times) || [])[0] || '';
-        if (!t && !mem.eventAt) return null;
-        const relative = !mem.timeEdited && relativeKind(t) === 'short';
-        const at = mem.eventAt && !relative ? new Date(mem.eventAt) : parseNaturalTimeToDate(t, mem.createdAt || Date.now());
-        return at && !isNaN(at.getTime()) ? at.getTime() : null;
-      }
-
       // Open notes with no time at all. "Just keep it" (keepOnly), done and unwritten notes stay out.
       function setReviewNote(mem) {
         const text = (mem.transcript || '').replace(/\s+/g, ' ').trim();
         const waits = text && text !== QUEUED_PLACEHOLDER && text !== NO_SPEECH_PLACEHOLDER && mem.transcriptionTier !== 'queued'
-          && !mem.doneAt && !mem.keepOnly && !widgetEventAt(mem);
+          && !mem.doneAt && !mem.keepOnly && !noteEvent(mem);
         if (!waits) { reviewNotes.delete(mem.id); return; }
         reviewNotes.set(mem.id, { id: mem.id, created: mem.createdAt || 0, title: text.slice(0, 200), say: noteHint(mem) });
       }
 
       function setWidgetNote(mem) {
         setReviewNote(mem);
-        const at = mem.doneAt || mem.reminderOff ? null : widgetEventAt(mem);
-        if (!at) { widgetNotes.delete(mem.id); return; }
+        const ev = mem.doneAt || mem.reminderOff ? null : noteEvent(mem);
+        if (!ev) { widgetNotes.delete(mem.id); return; }
         widgetNotes.set(mem.id, {
           id: mem.id,
-          at,
+          at: ev.at.getTime(),
+          allDay: ev.allDay,
           title: (mem.transcript || '').replace(/\s+/g, ' ').trim().slice(0, 140),
           place: ((mem.entities && mem.entities.places) || [])[0] || '',
           say: noteHint(mem)
@@ -2868,7 +2900,9 @@
         if (old) old.remove();
         const pad = (n) => String(n).padStart(2, '0');
         const t0 = ((mem.entities && mem.entities.times) || [])[0] || '';
-        let cur = mem.eventAt ? new Date(mem.eventAt) : (t0 ? parseNaturalTimeToDate(t0, mem.createdAt || Date.now()) : null);
+        const ev = noteEvent(mem);
+        let cur = ev ? new Date(ev.at) : null;
+        if (ev && ev.allDay) cur.setHours(ALL_DAY_RING_HOUR, 0, 0, 0);
         if (!cur || isNaN(cur.getTime())) cur = new Date(Date.now() + 3600000);
         const dateVal = `${cur.getFullYear()}-${pad(cur.getMonth() + 1)}-${pad(cur.getDate())}`;
         const timeVal = `${pad(cur.getHours())}:${pad(cur.getMinutes())}`;
@@ -3178,11 +3212,11 @@
         (ents.times || []).forEach((t, i) => {
           if (i === 0) {
             // The note's event: show the day it was read as, and tap to set the right day and time.
-            const when = memory.eventAt ? new Date(memory.eventAt) : parseNaturalTimeToDate(t, memory.createdAt || Date.now());
-            const whenText = when && !isNaN(when.getTime())
-              ? when.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
-              : '';
-            const label = whenText && whenText.toLowerCase() !== t.toLowerCase() ? `⏰ ${t} · ${whenText} · ✎ change` : `⏰ ${t} · ✎ change`;
+            const ev = noteEvent(memory);
+            const whenText = !ev ? ''
+              : ev.allDay ? `${ev.at.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}, all day`
+              : ev.at.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+            const label = ev && ev.allDay ? `⏰ ${whenText} · ✎ set a time` : whenText && whenText.toLowerCase() !== t.toLowerCase() ? `⏰ ${t} · ${whenText} · ✎ change` : `⏰ ${t} · ✎ change`;
             tagsRow.appendChild(makeTagPill(label, 'bg-ev-amber/15 text-ev-amber', () => openTimeEditor(memory.id)));
           } else {
             tagsRow.appendChild(makeTagPill(`⏰ ${t}`, 'bg-ev-amber/15 text-ev-amber', () => openRecallDrawer(t, `Time: ${t}`)));
@@ -3291,10 +3325,12 @@
 
       // When a note's first time phrase points to, resolved against the day the note was captured.
       function memoryEventDate(memory) {
-        const t = ((memory.entities || {}).times || [])[0];
-        if (!t) return null;
-        const d = parseNaturalTimeToDate(t, memory.createdAt || Date.now());
-        return isNaN(d.getTime()) ? null : d;
+        const ev = noteEvent(memory);
+        return ev ? ev.at : null;
+      }
+      function eventClock(memory, when) {
+        const ev = noteEvent(memory);
+        return ev && ev.allDay ? 'All day' : clockLabel(when);
       }
 
       function appendDayGroup(heading, count, cards, { muted = false } = {}) {
@@ -3532,8 +3568,8 @@
         el.notesList.appendChild(reminderRow);
 
         const { today, carried, onMind, done } = computeTodayBuckets(now);
-        const timed = (x) => buildMemoryCard(x.memory, { headerPrefix: `⏰ ${clockLabel(x.when)}`, checkable: true });
-        const dated = (x) => buildMemoryCard(x.memory, { headerPrefix: `${dayHeading(x.when)} ${clockLabel(x.when)}`, checkable: true });
+        const timed = (x) => buildMemoryCard(x.memory, { headerPrefix: `⏰ ${eventClock(x.memory, x.when)}`, checkable: true });
+        const dated = (x) => buildMemoryCard(x.memory, { headerPrefix: `${dayHeading(x.when)} ${eventClock(x.memory, x.when)}`, checkable: true });
         const plain = (x) => buildMemoryCard(x.memory, { checkable: true });
 
         if (!today.length && !carried.length && !onMind.length && !done.length) {
@@ -3573,7 +3609,7 @@
         const upcoming = dated.filter((x) => x.when.getTime() >= todayStart).sort((a, b) => a.when - b.when);
         const past = dated.filter((x) => x.when.getTime() < todayStart).sort((a, b) => b.when - a.when);
 
-        const card = (x) => buildMemoryCard(x.memory, { headerPrefix: `⏰ ${clockLabel(x.when)}`, checkable: true });
+        const card = (x) => buildMemoryCard(x.memory, { headerPrefix: `⏰ ${eventClock(x.memory, x.when)}`, checkable: true });
         if (!upcoming.length) renderNotesEmpty('<p class="text-xs">Nothing coming up.</p>');
         groupByDay(upcoming, (x) => x.when).forEach((xs, key) => appendDayGroup(dayHeading(key), xs.length, xs.map(card)));
 
@@ -4667,7 +4703,7 @@
           'This is a short voice note from a person in Malaysia. They may speak Malay, English, or both mixed together.',
           '1. transcript: write exactly what is said, word for word, in the language each part was spoken. Do not translate, summarise or add anything. Leave out filler sounds like "uh" and "erm". Use normal punctuation and capitals.',
           '2. places: every place where something happens or that someone goes to: venues, buildings, schools, areas or cities, each as one full name with normal capitals (for example "Mid Valley", "Bangsar South", "KLCC", "SMK Sri Aman"). Leave out where a person is from ("I am from Malaysia") and a country on its own ("I am in Malaysia"). Empty list if none.',
-          `3. event: if the note mentions something happening at a time or a reminder, the main one: a title of at most 6 words that says what it is for, in the language spoken, with no day or time in it (for example "Jumpa Ali pasal quotation"), its start as local date and time "YYYY-MM-DDTHH:MM", and its place if any. The note was recorded on ${weekday} ${localIso} (${zone}); work out words like "tomorrow", "esok", "Friday" or "in 10 minutes" from that. Between midnight and 4 AM, people say "tomorrow" for the day that has just started, so a note at 00:30 on Wednesday about "tomorrow at 7 PM" means Wednesday 19:00. A time with no am/pm said is usually daytime (3 means 3 PM, 9 means 9 AM). If no time is mentioned, give an empty title and start.`,
+          `3. event: if the note mentions something happening at a time or a reminder, the main one: a title of at most 6 words that says what it is for, in the language spoken, with no day or time in it (for example "Jumpa Ali pasal quotation"), its start as local date and time "YYYY-MM-DDTHH:MM", and its place if any. The note was recorded on ${weekday} ${localIso} (${zone}); work out words like "tomorrow", "esok", "Friday" or "in 10 minutes" from that. Between midnight and 4 AM, people say "tomorrow" for the day that has just started, so a note at 00:30 on Wednesday about "tomorrow at 7 PM" means Wednesday 19:00. A time with no am/pm said is usually daytime (3 means 3 PM, 9 means 9 AM). If only a day is said with no time of day ("Isnin depan", "on Friday"), start is that day at 00:00 and time_said is false; otherwise time_said is true. If neither a day nor a time is mentioned, give an empty title and start.`,
           'Numbers: write each number exactly as said. In Malay, "tiga" is 3 and "tiga puluh" is 30, "sepuluh" is 10, "lima belas" is 15, "dua puluh" is 20, "setengah jam" is half an hour. So "dalam masa tiga minit" is "dalam masa 3 minit", never 30. Listen for "puluh" before writing a multiple of ten. For "in N minutes", "lagi N minit" or "N minit lagi", the start is the recording time plus N minutes.',
           '4. language: "ms", "en" or "mixed".',
           'If nothing is said, give an empty transcript.'
@@ -4689,7 +4725,7 @@
                 places: { type: 'ARRAY', items: { type: 'STRING' } },
                 event: {
                   type: 'OBJECT',
-                  properties: { title: { type: 'STRING' }, start: { type: 'STRING' }, place: { type: 'STRING' } },
+                  properties: { title: { type: 'STRING' }, start: { type: 'STRING' }, time_said: { type: 'BOOLEAN' }, place: { type: 'STRING' } },
                   required: ['title', 'start']
                 }
               },
@@ -4803,18 +4839,22 @@
         const gp = dedupeClean(g.places.filter((p) => !originOnlyPlace(g.transcript, p)));
         ents.places = dedupeClean([...gp, ...ents.places.filter((p) => !gp.some((q) => q.toLowerCase().includes(p.toLowerCase())))]);
         const ev = g.event || {};
-        const at = parseLocalIsoMinute(ev.start);
+        const at = parseLocalIsoMinute(/^\d{4}-\d{2}-\d{2}$/.test(ev.start || '') ? `${ev.start}T00:00` : ev.start);
         delete mem.eventAt;
+        delete mem.timeSaid;
         delete mem.eventTitle;
         delete mem.eventTitleOf;
         if (at) {
           mem.eventAt = at.getTime();
+          if (typeof ev.time_said === 'boolean') mem.timeSaid = ev.time_said;
           if (ev.title) {
             mem.eventTitle = String(ev.title).slice(0, 120);
             mem.eventTitleOf = mem.transcript; // an edited note no longer uses it
           }
           if (!ents.times.length) {
-            ents.times = [at.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })];
+            ents.times = [geminiDayOnly(mem, at)
+              ? at.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })
+              : at.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })];
           }
           if (ev.place && !ents.places.some((p) => p.toLowerCase() === String(ev.place).toLowerCase())) ents.places.push(String(ev.place).trim());
         }
@@ -5458,6 +5498,8 @@
           };
           if (r.doneAt) mem.doneAt = r.doneAt;
           if (r.eventAt) mem.eventAt = r.eventAt;
+          if (typeof r.timeSaid === 'boolean') mem.timeSaid = r.timeSaid;
+          if (r.timeEdited) mem.timeEdited = true;
           if (r.eventTitle) mem.eventTitle = r.eventTitle;
           if (r.reminderOff) mem.reminderOff = true;
           if (r.keepOnly) mem.keepOnly = true;
@@ -5491,6 +5533,8 @@
             effectiveWarmth: computeEffectiveWarmth(m, now),
             doneAt: m.doneAt || null,
             eventAt: m.eventAt || null,
+            timeSaid: m.timeSaid,
+            timeEdited: m.timeEdited || false,
             eventTitle: m.eventTitle || null,
             reminderOff: m.reminderOff || false,
             keepOnly: m.keepOnly || false,
@@ -6196,7 +6240,7 @@
       // When the place and time reading improves, read existing notes again once, so a note like
       // "meeting in Mid Valley at 3 p.m." gets its place, and (in the Android app) its reminder.
       // A place or time typed in Verify / Edit stays: only the extracted ones are refreshed.
-      const ENTITY_VERSION = 4; // 4: a country on its own is no longer a place
+      const ENTITY_VERSION = 5; // 5: a day with no time is all day, so its reminder moves;  4: a country on its own is no longer a place
       // Reads places, times and topics again with the current rules, keeping a place or time that
       // was typed in by hand (one the new reading doesn't already cover).
       function rereadEntities(mem) {
@@ -6227,11 +6271,13 @@
         for (const mem of all) {
           // Gemini's places came from the audio itself; keep them and only re-read the rest.
           const geminiPlaces = /^gemini /.test(mem.transcribedBy || '') ? ((mem.entities || {}).places || []) : [];
-          if (!rereadEntities(mem)) continue;
-          if (geminiPlaces.length) {
+          const reread = rereadEntities(mem);
+          if (reread && geminiPlaces.length) {
             mem.entities.places = dedupeClean([...geminiPlaces.filter((p) => !originOnlyPlace(mem.transcript, p)), ...mem.entities.places]);
           }
-          syncPhoneReminder(mem);
+          // The time rules may have moved the reminder even when the words read the same.
+          const moved = syncPhoneReminder(mem);
+          if (!reread && !moved) continue;
           await dbApi.put(mem);
           changed++;
         }

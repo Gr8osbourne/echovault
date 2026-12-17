@@ -19,12 +19,18 @@ final class ReminderBuckets {
     static final class Note {
         final String id, title, place, say; // say: a few words on what the note is for, for reading aloud
         final long at;
+        final boolean allDay; // a day with no time; at is the start of that day
 
         Note(String id, long at, String title, String place) {
             this(id, at, title, place, "");
         }
 
         Note(String id, long at, String title, String place, String say) {
+            this(id, at, title, place, say, false);
+        }
+
+        Note(String id, long at, String title, String place, String say, boolean allDay) {
+            this.allDay = allDay;
             this.id = id;
             this.at = at;
             this.title = title;

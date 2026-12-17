@@ -163,7 +163,7 @@ public class MorningBrief extends BroadcastReceiver {
         java.text.DateFormat clock = android.text.format.DateFormat.getTimeFormat(context);
         for (ReminderBuckets.Note n : today) {
             if (lines.length() > 0) lines.append('\n');
-            lines.append(clock.format(new java.util.Date(n.at))).append("  ")
+            lines.append(n.allDay ? context.getString(R.string.reminders_all_day) : clock.format(new java.util.Date(n.at))).append("  ")
                     .append(n.title.isEmpty() ? context.getString(R.string.reminders_untitled) : n.title);
         }
         PendingIntent open = PendingIntent.getActivity(context, 42,

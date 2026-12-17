@@ -11,6 +11,9 @@ import android.text.format.DateFormat;
 import android.util.DisplayMetrics;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -26,7 +29,13 @@ import java.util.List;
  */
 public class ReviewPopupActivity extends Activity {
     static final String EXTRA_ALL = "all";
+    /** The Reminders window's height: at least as tall, so it's fully covered. */
+    static final String EXTRA_HEIGHT = "height";
     private static final int MAX_ROWS = 100;
+    private static final int SLIDE_MS = 220;
+
+    private boolean overReminders = false;
+    private boolean leaving = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -36,7 +45,7 @@ public class ReviewPopupActivity extends Activity {
         ((TextView) findViewById(R.id.popup_title)).setText(R.string.review_title);
         findViewById(R.id.popup_close).setOnClickListener(v -> finish());
 
-        boolean all = getIntent().getBooleanExtra(EXTRA_ALL, false);
+        boolean all = overReminders = getIntent().getBooleanExtra(EXTRA_ALL, false);
         List<ReviewPick.Note> notes = all ? WeeklyReview.all(this) : WeeklyReview.current(this);
         ((TextView) findViewById(R.id.popup_date)).setText(notes.isEmpty() ? getString(R.string.review_none)
                 : all ? getString(R.string.review_all, notes.size()) : getString(R.string.review_ask));
@@ -49,7 +58,33 @@ public class ReviewPopupActivity extends Activity {
         View content = ((ViewGroup) findViewById(android.R.id.content)).getChildAt(0);
         content.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        getWindow().setLayout(width, content.getMeasuredHeight() > max ? max : ViewGroup.LayoutParams.WRAP_CONTENT);
+        int height = Math.max(Math.min(max, content.getMeasuredHeight()), Math.min(max, getIntent().getIntExtra(EXTRA_HEIGHT, 0)));
+        getWindow().setLayout(width, height);
+
+        if (overReminders) {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND); // Reminders already dims the screen
+            if (savedInstanceState == null) {
+                View window = getWindow().getDecorView();
+                window.setTranslationY(height);
+                window.animate().translationY(0).setDuration(SLIDE_MS).setInterpolator(new DecelerateInterpolator());
+            }
+        }
+    }
+
+    /** Over Reminders, ✕, Back and a tap outside slide it down to show Reminders again. */
+    @Override
+    public void finish() {
+        if (!overReminders || leaving) {
+            super.finish();
+            return;
+        }
+        leaving = true;
+        View window = getWindow().getDecorView();
+        window.animate().translationY(window.getHeight()).setDuration(SLIDE_MS).setInterpolator(new AccelerateInterpolator())
+                .withEndAction(() -> {
+                    super.finish();
+                    overridePendingTransition(0, 0);
+                });
     }
 
     @Override
@@ -66,6 +101,7 @@ public class ReviewPopupActivity extends Activity {
         // Everything answered: the notification has done its job.
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null && WeeklyReview.current(this).isEmpty()) nm.cancel(WeeklyReview.NOTIFY_ID);
+        leaving = true; // nobody sees it: no slide
         finish();
     }
 
@@ -77,7 +113,8 @@ public class ReviewPopupActivity extends Activity {
             startActivity(new Intent(this, MainActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     .putExtra(RemindersWidgetProvider.EXTRA_OPEN_NOTE, "note:" + n.id));
-            finish();
+            leaving = true;
+            finishAffinity(); // Reminders underneath too
         });
         ((TextView) v.findViewById(R.id.review_when)).setText(getString(R.string.review_recorded, RemindersWidgetProvider.date(this, n.created)));
         v.findViewById(R.id.review_done).setOnClickListener(x -> {

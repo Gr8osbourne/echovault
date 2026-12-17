@@ -20,6 +20,7 @@
     <string name="reminders_icon">Reminders, %1$d today</string>
     <string name="reminders_done">Done: %1$s</string>
     <string name="reminders_close">Close</string>
+    <string name="reminders_all_day">All day</string>
     <string name="reminders_no_time">No time yet</string>
     <string name="review_all">%1$d waiting, longest first</string>
     <string name="review_title">Notes with no time</string>

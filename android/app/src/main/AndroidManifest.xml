@@ -58,7 +58,7 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:label="@string/review_title"
-            android:launchMode="singleInstance"
+            android:launchMode="singleTop"
             android:taskAffinity=""
             android:theme="@style/RemindersPopup" />
 
@@ -104,7 +104,7 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:label="@string/reminders_title"
-            android:launchMode="singleInstance"
+            android:launchMode="singleTop"
             android:taskAffinity=""
             android:theme="@style/RemindersPopup" />
     </application>

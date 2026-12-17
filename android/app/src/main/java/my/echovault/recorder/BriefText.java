@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -45,12 +46,16 @@ final class BriefText {
     /**
      * "Selamat pagi. Hari ini ada 5 perkara. Mula pukul 9 pagi, hantar kereta servis. Kemudian jumpa Ali,
      * bayar sewa, call Farid, dan 1 lagi." Only the first gets its time; the notification has them all.
+     * Notes for the whole day come after those with a time.
      */
-    static String spoken(List<ReminderBuckets.Note> today, long now, boolean malay, ZoneId zone) {
+    static String spoken(List<ReminderBuckets.Note> notes, long now, boolean malay, ZoneId zone) {
         StringBuilder b = new StringBuilder(greeting(Instant.ofEpochMilli(now).atZone(zone).getHour(), malay)).append(". ");
+        List<ReminderBuckets.Note> today = new ArrayList<>();
+        for (ReminderBuckets.Note x : notes) if (!x.allDay) today.add(x);
+        for (ReminderBuckets.Note x : notes) if (x.allDay) today.add(x);
         int n = today.size();
         if (n == 0) return b.append(malay ? "Hari ini tiada peringatan." : "You have no reminders today.").toString();
-        String first = time(today.get(0).at, malay, zone) + ", " + hint(today.get(0), malay) + ".";
+        String first = (today.get(0).allDay ? (malay ? "bila-bila masa hari ini" : "any time today") : time(today.get(0).at, malay, zone)) + ", " + hint(today.get(0), malay) + ".";
         if (n == 1) return b.append(malay ? "Hari ini ada 1 perkara: " : "One thing today: ").append(first).toString();
         b.append(malay ? "Hari ini ada " + n + " perkara. Mula " : "You have " + n + " things today. First, ").append(first);
         b.append(malay ? " Kemudian " : " Then ");

@@ -38,6 +38,19 @@ public class RemindersPopupActivity extends Activity {
         size();
     }
 
+    private boolean showingNoTime = false;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!showingNoTime) return;
+        // Back from the notes with no time: one may have been given a time, so fill the list again.
+        showingNoTime = false;
+        ((ViewGroup) findViewById(R.id.popup_rows)).removeAllViews();
+        fill();
+        size();
+    }
+
     @Override
     protected void onStop() {
         super.onStop();
@@ -91,9 +104,11 @@ public class RemindersPopupActivity extends Activity {
         ((TextView) v.findViewById(R.id.no_time_count)).setText(n == 0 ? getString(R.string.reminders_none) : n + "  ›");
         if (n > 0) {
             v.setOnClickListener(x -> {
-                startActivity(new Intent(this, ReviewPopupActivity.class)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(ReviewPopupActivity.EXTRA_ALL, true));
-                finish();
+                // It slides up over this window, which stays underneath and is there again when it closes.
+                showingNoTime = true;
+                startActivity(new Intent(this, ReviewPopupActivity.class).putExtra(ReviewPopupActivity.EXTRA_ALL, true)
+                        .putExtra(ReviewPopupActivity.EXTRA_HEIGHT, getWindow().getDecorView().getHeight()));
+                overridePendingTransition(0, 0);
             });
         } else {
             v.setBackground(null);
@@ -108,7 +123,7 @@ public class RemindersPopupActivity extends Activity {
     private View note(LayoutInflater inflater, ViewGroup rows, int bucket, ReminderBuckets.Note n, TextView count, int[] left) {
         View v = inflater.inflate(R.layout.popup_note, rows, false);
         String title = n.title.isEmpty() ? getString(R.string.reminders_untitled) : n.title;
-        String when = DateFormat.getTimeFormat(this).format(new Date(n.at));
+        String when = n.allDay ? getString(R.string.reminders_all_day) : DateFormat.getTimeFormat(this).format(new Date(n.at));
         // The first three headings already say which day it is.
         if (bucket >= ReminderBuckets.WEEK) when = RemindersWidgetProvider.date(this, n.at) + " · " + when;
         TextView titleView = v.findViewById(R.id.note_title);

@@ -65,7 +65,8 @@ public class RemindersWidgetProvider extends AppWidgetProvider {
                 String id = o.optString("id");
                 long at = o.optLong("at");
                 if (id.isEmpty() || at <= 0 || done.has(id)) continue;
-                out.add(new ReminderBuckets.Note(id, at, o.optString("title"), o.optString("place"), o.optString("say")));
+                out.add(new ReminderBuckets.Note(id, at, o.optString("title"), o.optString("place"), o.optString("say"),
+                        o.optBoolean("allDay")));
             }
         } catch (JSONException ignored) {
         }

@@ -62,6 +62,7 @@ jobs:
         run: |
           NODE_PATH=/tmp/evtest/node_modules node tests/widget-notes.test.cjs index.html
           NODE_PATH=/tmp/evtest/node_modules node tests/back-to-back.test.cjs index.html
+          NODE_PATH=/tmp/evtest/node_modules node tests/all-day.test.cjs index.html
           mkdir -p /tmp/evjava
           javac -encoding UTF-8 -d /tmp/evjava android/app/src/main/java/my/echovault/recorder/{ReminderBuckets,BriefText,ReviewPick}.java tests/*.java
           java -cp /tmp/evjava my.echovault.recorder.ReminderBucketsTest

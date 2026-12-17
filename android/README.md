@@ -57,3 +57,10 @@ Moving notes between installs that can't update in place: **Sync JSON** in the o
 Reminder timing: the header's 🔔 menu sets how early reminders fire for new notes (5, 10, 15, 30, 60 minutes, 1 or 2 days; 15 minutes by default); each note keeps its own, changed from its 🔔 chip. "In 10 minutes", "lagi 10 minit", "dalam masa tiga minit" and "15 minit lagi" remind at that time, counted from when the note was recorded. If that time comes while the note is still being transcribed, the reminder rings as soon as it's done. To change a note's time, tap its ⏰ chip, its 🔔 chip › Change date and time, or ⋯ › Set date and time: pick "In 5 min" and the like, or a date and time.
 
 Checking reminders: header 🔔 menu › Check phone reminders (or a note's 🔔 › Check phone reminders) shows whether notifications, the Reminders category and "Alarms and reminders" are on, with buttons to the right settings page, a "test reminder in 1 minute" button and a log of recent reminders (set, went off, shown, or why not). With "Alarms and reminders" allowed, reminders are set as alarm clocks, which the phone never delays.
+
+## Notes with a day but no time
+
+"Isnin depan buat FA" belongs to the whole of that day until you set a time. It comes first on its day,
+shown as **All day**, and rings once at 9:00 that morning ("1 day before" and "2 days before" count back
+from then; shorter leads don't apply). The morning brief reads it after the notes that have a time. Set a
+time from the note's ⏰ chip and it becomes an ordinary reminder.

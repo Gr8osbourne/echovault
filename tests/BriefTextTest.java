@@ -29,6 +29,9 @@ public class BriefTextTest {
         same(BriefText.spoken(Arrays.asList(ali, farid), now, false, KL), "Good morning. You have 2 things today. First, at 3 PM, Jumpa Ali. Then Call Farid.");
         same(BriefText.spoken(Arrays.asList(ali, farid, rent), now, true, KL), "Selamat pagi. Hari ini ada 3 perkara. Mula pukul 3 petang, Jumpa Ali. Kemudian Call Farid, dan Bayar sewa.");
         same(BriefText.spoken(Arrays.asList(ali, farid, rent, farid, rent, farid), now, true, KL), "Selamat pagi. Hari ini ada 6 perkara. Mula pukul 3 petang, Jumpa Ali. Kemudian Call Farid, Bayar sewa, Call Farid, dan 2 lagi.");
+        ReminderBuckets.Note fa = new ReminderBuckets.Note("d", at("2026-12-17T00:00"), "Buat FA", "", "Buat FA", true);
+        same(BriefText.spoken(Arrays.asList(fa, ali), now, true, KL), "Selamat pagi. Hari ini ada 2 perkara. Mula pukul 3 petang, Jumpa Ali. Kemudian Buat FA.");
+        same(BriefText.spoken(Arrays.asList(fa), now, true, KL), "Selamat pagi. Hari ini ada 1 perkara: bila-bila masa hari ini, Buat FA.");
         same(BriefText.spoken(Collections.emptyList(), now, true, KL), "Selamat pagi. Hari ini tiada peringatan.");
         same(BriefText.time(at("2026-12-17T12:05"), true, KL), "pukul 12:05 tengah hari");
         same(BriefText.time(at("2026-12-17T00:00"), false, KL), "at 12 AM");
