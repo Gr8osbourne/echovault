@@ -61,6 +61,7 @@ Checking reminders: header 🔔 menu › Check phone reminders (or a note's 🔔
 ## Notes with a day but no time
 
 "Isnin depan buat FA" belongs to the whole of that day until you set a time. It comes first on its day,
-shown as **All day**, and rings once at 9:00 that morning ("1 day before" and "2 days before" count back
+shown as **All day**. With the morning brief on, the brief is its alert and it doesn't ring; with it off, it
+rings once at 9:00 that morning ("1 day before" and "2 days before" count back
 from then; shorter leads don't apply). The morning brief reads it after the notes that have a time. Set a
 time from the note's ⏰ chip and it becomes an ordinary reminder.

@@ -1684,6 +1684,17 @@
         return { at: allDay ? startOfDay(at) : at, allDay, relative };
       }
 
+      // The morning brief reads out the day's all-day notes, so with it on they don't ring as well.
+      function briefIsOn() {
+        try { return Boolean(JSON.parse(window.EchoVaultNative.briefSettings()).on); } catch (_) { return false; }
+      }
+      // True when the brief is this note's only alert: all day, and no ring asked for on this note.
+      function leftToBrief(mem) {
+        if (mem.allDayRing || !briefIsOn()) return false;
+        const ev = noteEvent(mem);
+        return Boolean(ev && ev.allDay);
+      }
+
       function reminderTimesFor(mem, { fresh = false } = {}) {
         const t = ((mem.entities && mem.entities.times) || [])[0] || '';
         const ev = noteEvent(mem);
@@ -1706,6 +1717,8 @@
         // skip it and remind at the event time instead.
         const passed = lead > 0 && fire < now + 30000;
         if (passed) fire = at.getTime();
+        // A day or two before still rings: the brief only covers the day itself.
+        if (allDay && (!lead || passed) && leftToBrief(mem)) return null;
         return { at: at.getTime(), fire, timeText: t, lead, passed, own: own !== null, relative, allDay };
       }
 
@@ -1809,7 +1822,7 @@
           const hasTime = Boolean(mem.eventAt || ((mem.entities && mem.entities.times) || [])[0]);
           // Only take a reminder off the phone when it was turned off, done, edited or lost its
           // time. One whose time has just come is left alone, so it still rings.
-          if (off || edited || !hasTime) {
+          if (off || edited || !hasTime || leftToBrief(mem)) {
             try { N.cancelReminder(mem.id); } catch (_) {}
           } else if (mem.reminderFireAt > Date.now()) {
             return false;
@@ -1958,6 +1971,21 @@
         await refreshMemoriesFromDb();
       }
 
+      // Turning the brief on or off moves the all-day notes between it and their own 9:00 ring.
+      // Runs at start too, for notes from before v0.31; does nothing when nothing changed.
+      const ALL_DAY_ALERT_KEY = 'echovault_all_day_alert';
+      async function syncAllDayReminders() {
+        if (!canSetPhoneReminders()) return;
+        const now = briefIsOn() ? 'brief' : 'ring';
+        try { if (localStorage.getItem(ALL_DAY_ALERT_KEY) === now) return; } catch (_) {}
+        for (const mem of await dbApi.getAll()) {
+          const ev = noteEvent(mem);
+          if (ev && ev.allDay && syncPhoneReminder(mem)) await dbApi.put(mem);
+        }
+        try { localStorage.setItem(ALL_DAY_ALERT_KEY, now); } catch (_) {}
+        await refreshMemoriesFromDb();
+      }
+
       // ⚙ Settings › Morning brief. The phone keeps the settings, so it works with the app closed.
       function setUpBriefSettings() {
         const N = window.EchoVaultNative;
@@ -1993,6 +2021,7 @@
           s.volume = Number($('briefVolume').value);
           N.setBrief(s.on, s.minute, s.speak, s.lang, s.volume);
           show();
+          syncAllDayReminders();
         };
         ['briefOn', 'briefTime', 'briefSpeak', 'briefLang', 'briefVolume'].forEach((id) => $(id).addEventListener('change', save));
         $('briefTryBtn').addEventListener('click', () => N.tryBrief());
@@ -2850,7 +2879,10 @@
         const mainLead = reminderLeadMinutes();
         const own = REMINDER_LEAD_CHOICES.includes(mem.reminderLeadMin) || mem.reminderLeadMin === 0 ? mem.reminderLeadMin : null;
         const evAt = mem.reminderAt || (reminderTimesFor({ ...mem, reminderOff: false }) || {}).at;
-        const evText = evAt ? new Date(evAt).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+        const ev = noteEvent(mem);
+        const allDay = Boolean(ev && ev.allDay);
+        const inBrief = leftToBrief(mem);
+        const evText = allDay ? `${ev.at.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}, all day` : evAt ? new Date(evAt).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
         const opt = (val, label, on) => `<button type="button" data-lead="${val}" class="w-full text-left px-3 py-2 rounded-lg text-sm ${on ? 'bg-ev-emerald/15 text-ev-emerald' : 'text-ev-text hover:bg-ev-surfaceHover'}">${label}</button>`;
         const wrap = document.createElement('div');
         wrap.id = 'reminderMenu';
@@ -2860,10 +2892,11 @@
             <p class="px-3 pt-1 pb-2 text-xs text-ev-muted">Reminder for ${escapeHtml(evText || 'this note')}${mem.reminderOff ? ' (off now)' : ''}</p>
             <button type="button" data-time class="w-full text-left px-3 py-2 rounded-lg text-sm font-medium text-ev-amber hover:bg-ev-surfaceHover">⏰ Change date and time…</button>
             ${opt('main', `Default for new notes (${leadLabel(mainLead)})`, false)}
-            ${[0, ...REMINDER_LEAD_CHOICES].map((m) => opt(m, m ? leadLabel(m) : 'At the time', !mem.reminderOff && own === m)).join('')}
+            ${[0, ...REMINDER_LEAD_CHOICES].filter((m) => !allDay || !m || m >= 1440).map((m) => opt(m, m ? leadLabel(m) : allDay ? 'Ring at 9:00 AM that day' : 'At the time',
+              !mem.reminderOff && (allDay && !m ? !inBrief && !(own >= 1440) : own === m))).join('')}
             ${opt('off', 'Turn off this reminder', !!mem.reminderOff)}
             <button type="button" data-check class="w-full text-left px-3 py-2 rounded-lg text-sm text-ev-muted hover:bg-ev-surfaceHover">Check phone reminders…</button>
-            <p class="px-3 pt-2 text-[11px] text-ev-muted">If the time you pick has already passed, the reminder comes at the event time.</p>
+            <p class="px-3 pt-2 text-[11px] text-ev-muted">${inBrief ? 'All day: your morning brief reads this note out on the day, so it doesn\'t ring as well.' : 'If the time you pick has already passed, the reminder comes at the event time.'}</p>
           </div>`;
         document.body.appendChild(wrap);
         wrap.addEventListener('click', async (e) => {
@@ -2880,6 +2913,7 @@
             fresh.reminderOff = true;
           } else {
             delete fresh.reminderOff;
+            if (allDay && v === '0') fresh.allDayRing = true; else delete fresh.allDayRing;
             if (v === 'main') delete fresh.reminderLeadMin;
             else fresh.reminderLeadMin = Number(v);
           }
@@ -2887,6 +2921,7 @@
           await dbApi.put(fresh);
           await refreshMemoriesFromDb();
           if (v === 'off') showNotice('Reminder off for this note', 2500);
+          else if (!fresh.reminderFireAt && leftToBrief(fresh) && noteEvent(fresh).at >= startOfDay(new Date())) showNotice('Your morning brief will read this note out on the day.', 4000);
           else if (!fresh.reminderFireAt) showNotice('This note\'s event has passed, so there is nothing to remind.', 4000);
         });
       }
@@ -3003,16 +3038,21 @@
         const hasPlace = Boolean(el.toastPlaceInput.value.trim());
         const phone = canSetPhoneReminders();
         const set = memory && memory.reminderFireAt && memory.reminderFireAt > Date.now() && !memory.reminderOff;
+        const inBrief = memory && !memory.reminderOff && el.toastTimeInput.value.trim() === ((memory.entities && memory.entities.times) || [])[0]
+          && leftToBrief(memory) && noteEvent(memory).at >= startOfDay(new Date());
         if (set) {
           const fireText = new Date(memory.reminderFireAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
           el.toastReminderLine.textContent = `🔔 Reminder ${fireText}${memory.reminderLead ? ` (${leadLabel(memory.reminderLead)})` : ''}`;
+          el.toastReminderLine.classList.remove('hidden');
+        } else if (inBrief) {
+          el.toastReminderLine.textContent = '🔔 All day: your morning brief will read it out';
           el.toastReminderLine.classList.remove('hidden');
         } else {
           el.toastReminderLine.classList.add('hidden');
         }
         state.toastMain = hasTime ? 'reminder' : hasPlace ? 'navigate' : 'done';
         el.toastMainBtn.textContent = state.toastMain === 'reminder'
-          ? (phone ? (set ? '🔔 Change reminder' : '🔔 Add reminder') : '📅 Add to calendar')
+          ? (phone ? (set || inBrief ? '🔔 Change reminder' : '🔔 Add reminder') : '📅 Add to calendar')
           : state.toastMain === 'navigate' ? '🧭 Navigate' : 'Done';
         el.toastMapsBtn.classList.toggle('hidden', !(hasTime && hasPlace));
         el.toastIcsBtn.classList.toggle('hidden', !hasTime || !phone);
@@ -3222,12 +3262,15 @@
             tagsRow.appendChild(makeTagPill(`⏰ ${t}`, 'bg-ev-amber/15 text-ev-amber', () => openRecallDrawer(t, `Time: ${t}`)));
           }
         });
+        const briefOnly = !memory.reminderOff && !memory.doneAt && leftToBrief(memory) && noteEvent(memory).at >= startOfDay(new Date());
         if (memory.reminderFireAt && memory.reminderFireAt > Date.now()) {
           const fireText = new Date(memory.reminderFireAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
           const how = memory.reminderLeadPassed
             ? `at the time (${leadLabel(memory.reminderLead)} had passed)`
             : leadLabel(memory.reminderLead);
           tagsRow.appendChild(makeTagPill(`🔔 ${fireText} · ${how}`, 'bg-ev-green/15 text-ev-green', () => openReminderMenu(memory.id)));
+        } else if (briefOnly) {
+          tagsRow.appendChild(makeTagPill('🔔 In the morning brief', 'bg-ev-green/15 text-ev-green', () => openReminderMenu(memory.id)));
         } else if (memory.reminderOff && canSetPhoneReminders() && !memory.doneAt) {
           tagsRow.appendChild(makeTagPill('🔕 Reminder off', 'bg-ev-bg text-ev-muted', () => openReminderMenu(memory.id)));
         }
@@ -3262,7 +3305,7 @@
           await boostMemoryWarmth(memory.id);
           navigateTo(ents.places[0]);
         });
-        if (hasTime && !reminderSet && !memory.doneAt) {
+        if (hasTime && !reminderSet && !briefOnly && !memory.doneAt) {
           actions.appendChild(makeActionBtn(phone ? '🔔 Add reminder' : '📅 Add to calendar', 'bg-ev-cyan text-ev-onPrimary border-transparent hover:opacity-90', async () => {
             await boostMemoryWarmth(memory.id);
             if (phone) openReminderMenu(memory.id);
@@ -6310,6 +6353,7 @@
           await takeSharedFiles();
           await pullNativeInbox();
           await refreshEntitiesOnce();
+          await syncAllDayReminders();
           scheduleMidnightRollover();
           scheduleAutoTranscribe(4000);
           window.addEventListener('online', () => scheduleAutoTranscribe(2500));
