@@ -3,6 +3,7 @@ package my.echovault.recorder;
 import android.app.DatePickerDialog;
 import android.app.NotificationManager;
 import android.app.TimePickerDialog;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Paint;
 import android.os.Bundle;
@@ -103,8 +104,8 @@ public class ReviewPopupActivity extends SlidePopupActivity {
     private void pickTime(View v, ReviewPick.Note n) {
         Calendar c = Calendar.getInstance();
         c.add(Calendar.DAY_OF_YEAR, 1);
-        DatePickerDialog day = new DatePickerDialog(this, (p, y, mo, d) ->
-                new TimePickerDialog(this, (t, h, mi) -> {
+        DatePickerDialog day = new DatePickerDialog(this, (p, y, mo, d) -> {
+                TimePickerDialog time = new TimePickerDialog(this, (t, h, mi) -> {
                     Calendar at = Calendar.getInstance();
                     at.set(y, mo, d, h, mi, 0);
                     at.set(Calendar.MILLISECOND, 0);
@@ -112,10 +113,19 @@ public class ReviewPopupActivity extends SlidePopupActivity {
                         Toast.makeText(this, R.string.review_passed, Toast.LENGTH_LONG).show();
                         return;
                     }
-                    WeeklyReview.setTime(this, n, at.getTimeInMillis());
+                    WeeklyReview.setTime(this, n, at.getTimeInMillis(), false);
                     answered(v, RemindersWidgetProvider.date(this, at.getTimeInMillis()) + " · "
                             + DateFormat.getTimeFormat(this).format(new Date(at.getTimeInMillis())), false);
-                }, 9, 0, DateFormat.is24HourFormat(this)).show(),
+                }, 9, 0, DateFormat.is24HourFormat(this));
+                time.setButton(DialogInterface.BUTTON_NEUTRAL, getString(R.string.reminders_all_day), (dialog, which) -> {
+                    Calendar at = Calendar.getInstance();
+                    at.set(y, mo, d, 0, 0, 0);
+                    at.set(Calendar.MILLISECOND, 0);
+                    WeeklyReview.setTime(this, n, at.getTimeInMillis(), true);
+                    answered(v, RemindersWidgetProvider.date(this, at.getTimeInMillis()) + " · " + getString(R.string.reminders_all_day), false);
+                });
+                time.show();
+                },
                 c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH));
         day.getDatePicker().setMinDate(System.currentTimeMillis() - 1000L);
         day.show();

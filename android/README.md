@@ -64,7 +64,8 @@ Checking reminders: header 🔔 menu › Check phone reminders (or a note's 🔔
 shown as **All day**. With the morning brief on, the brief is its alert and it doesn't ring; with it off, it
 rings once at 9:00 that morning ("1 day before" and "2 days before" count back
 from then; shorter leads don't apply). The morning brief reads it after the notes that have a time. Set a
-time from the note's ⏰ chip and it becomes an ordinary reminder.
+time from the note's ⏰ chip and it becomes an ordinary reminder. The other way round, tick **All day, no time yet**
+there, or tap All day in the time picker under No time yet.
 
 "Sebelum 22 hari bulan" or "before Friday" goes on the day before, the last day to do it. A clock time ("sebelum pukul 5") stays on its day.
 

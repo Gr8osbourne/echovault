@@ -167,16 +167,21 @@ public class WeeklyReview extends BroadcastReceiver {
         }
     }
 
-    static void setTime(Context context, ReviewPick.Note n, long at) {
+    /** allDay: at is the start of the day; the morning brief is its alert, or a ring at 9:00 without it. */
+    static void setTime(Context context, ReviewPick.Note n, long at, boolean allDay) {
         try {
-            answer(context, n.id, new JSONObject().put("at", at));
+            answer(context, n.id, new JSONObject().put("at", at).put("allDay", allDay));
         } catch (JSONException e) {
             return;
         }
-        String when = RemindersWidgetProvider.date(context, at) + " · " + android.text.format.DateFormat.getTimeFormat(context).format(new Date(at));
+        String when = RemindersWidgetProvider.date(context, at) + " · " + (allDay ? context.getString(R.string.reminders_all_day)
+                : android.text.format.DateFormat.getTimeFormat(context).format(new Date(at)));
         String title = n.title.isEmpty() ? context.getString(R.string.reminders_untitled) : n.title;
-        Reminders.schedule(context, n.id, ReviewPick.ringAt(at, lead(context), System.currentTimeMillis()), title, when);
-        RemindersWidgetProvider.addNote(context, n.id, at, n.title, n.say);
+        long now = System.currentTimeMillis();
+        long fire = allDay ? ReviewPick.ringAllDay(at, lead(context), now, MorningBrief.settings(context).optBoolean("on"), ZoneId.systemDefault())
+                : ReviewPick.ringAt(at, lead(context), now);
+        if (fire > 0) Reminders.schedule(context, n.id, fire, title, when);
+        RemindersWidgetProvider.addNote(context, n.id, at, n.title, n.say, "", allDay);
     }
 
     static void undo(Context context, String id) {

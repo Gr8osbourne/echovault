@@ -50,6 +50,11 @@ public class ReviewPickTest {
         same(ReviewPick.nextAt(now, 7, 1260, KL), at("2026-12-27T21:00")); // not twice on one day
         same(ReviewPick.ringAt(at("2026-12-21T09:00"), 60, now), at("2026-12-21T08:00"));
         same(ReviewPick.ringAt(at("2026-12-20T21:30"), 60, now), at("2026-12-20T21:30"));
+        long monday = at("2026-12-21T00:00");
+        same(ReviewPick.ringAllDay(monday, 60, now - 86400000L, true, KL), 0L);
+        same(ReviewPick.ringAllDay(monday, 60, now - 86400000L, false, KL), at("2026-12-21T09:00"));
+        same(ReviewPick.ringAllDay(monday, 1440, now - 86400000L, true, KL), at("2026-12-20T09:00"));
+        same(ReviewPick.ringAllDay(monday, 1440, now, true, KL), 0L);
         same(ReviewPick.spoken(Arrays.asList(notes.get(2), notes.get(1)), 21, true), "Selamat malam. Ada 2 nota belum ada masa: Beli hadiah untuk mak, dan semak insurans kereta.");
         same(ReviewPick.spoken(Arrays.asList(notes.get(2)), 21, false), "Good evening. 1 note has no time yet: Beli hadiah untuk mak.");
         System.out.println(failed == 0 ? "all review tests passed" : failed + " failed");

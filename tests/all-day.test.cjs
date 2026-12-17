@@ -19,8 +19,9 @@ setTimeout(() => {
   const show = (m) => { const e = T.noteEvent(m); return e ? `${e.allDay ? 'all day' : 'timed'} ${e.at.toLocaleString('en-GB')}` : 'none'; };
   const is = (m, allDay, ms) => { const e = T.noteEvent(m); return e && e.allDay === allDay && (ms === undefined || e.at.getTime() === ms); };
   for (const x of ['Esok hantar kereta servis', 'Lusa bayar sewa', 'Tomorrow call Farid', 'Hari Isnin depan buat FA', 'Submit report on Friday', 'Settle claims by Monday', 'Minggu depan jumpa boss']) { const m = note(x); check(`all day: ${x}`, is(m, true), show(m)); }
-  for (const [x, ms] of [['Esok pukul 3 petang jumpa Ali', at(1, 15)], ['Esok pukul tiga petang jumpa Ali', at(1, 15)], ['Esok pagi hantar kereta', at(1, 9)], ['Call Farid in 2 days at 10am', at(2, 10)], ['Tomorrow at 10am dentist', at(1, 10)], ['Friday at 4pm call Farid'], ['Call Farid on Friday at 4pm']]) { const m = note(x); check(`timed: ${x}`, is(m, false, ms), show(m)); }
+  for (const [x, ms] of [['Esok pukul 3 petang jumpa Ali', at(1, 15)], ['Esok pukul tiga petang jumpa Ali', at(1, 15)], ['Esok pagi hantar kereta', at(1, 9)], ['Call Farid in 2 days at 10am', at(2, 10)], ['Tomorrow at 10am dentist', at(1, 10)], ['Esok 3 petang jumpa Ali', at(1, 15)], ['Jumpa Ali esok 8 malam', at(1, 20)], ['Esok lunch dengan Ali 1pm', at(1, 13)], ['Hari Isnin 3 petang jumpa Ali'], ['Friday at 4pm call Farid'], ['Call Farid on Friday at 4pm']]) { const m = note(x); check(`timed: ${x}`, is(m, false, ms), show(m)); }
   check('"last Friday" is not a day to come', T.noteEvent(note('Last Friday was fun')) === null);
+  check('"2 malam" is two nights', is(note('Esok gerak, 3 hari 2 malam di Melaka'), true, at(1, 0)), show(note('Esok gerak, 3 hari 2 malam di Melaka')));
   check('nothing said stays without a day', T.noteEvent(note('Beli hadiah untuk mak')) === null);
   const g = (t, ms, more) => note(t, { eventAt: ms, ...more });
   check('Gemini midnight for a day is all day', is(g('Minggu depan hari Isnin or Selasa kot bos nak aku buat', at(4, 0)), true, at(4, 0)));

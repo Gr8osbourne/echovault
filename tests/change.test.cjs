@@ -46,10 +46,15 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
   const show = (c) => (c ? `${c.kind}${c.sure ? '' : '?'} ${c.options.map((o) => `${o.id}>${o.off ? 'off' : `${new Date(o.at).getDate()}${o.allDay ? '' : ` ${new Date(o.at).getHours()}:${String(new Date(o.at).getMinutes()).padStart(2, '0')}`}`}`).join(', ')}` : 'none');
   const is = (list, text, want, more) => { const got = show(run(list, text, more)); check(`${text} = ${want}`, got === want, [got, T.read(text)]); };
   const all = [seed, car, ali, sewa];
-  is(all, 'Nampak gaya meeting malam ni lepas Isyak, kena postpone ke besok pagi.', 'move seed>18 9:00');
-  is(all, 'Nampak gaya meeting malam ni lepas Isyak, kena postpone ke besok pagi.', 'move seed>18 9:00', { eventAt: D(17, 20, 30) });
+  is(all, 'Nampak gaya meeting malam ni lepas Isyak, kena postpone ke besok pagi.', 'move seed>18');
+  is(all, 'Nampak gaya meeting malam ni lepas Isyak, kena postpone ke besok pagi.', 'move seed>18', { eventAt: D(17, 20, 30) });
   is(all, 'Meeting malam ni postpone ke esok pukul 10 pagi', 'move seed>18 10:00');
   is(all, 'Postpone meeting malam ni ke hari Isnin', 'move seed>21');
+  is(all, 'Nampak gaya meeting malam ni kena postpone ke besok pagi.', 'move seed>18', { eventAt: D(18, 9) });
+  is(all, 'Meeting malam ni postpone ke besok lepas Subuh', 'move seed>18 6:30');
+  is(all, 'Meeting malam ni postpone ke hari Isnin 3 petang', 'move seed>21 15:00');
+  is(all, 'Meeting malam ni postpone ke 22 hari bulan pukul 10 pagi', 'move seed>22 10:00');
+  is(all, 'Meeting malam ni postpone ke 22 hari bulan petang', 'move seed>22');
   is(all, 'Meeting malam ni tukar ke pukul 9', 'move seed>17 21:00');
   is(all, 'Meeting malam ni postpone dulu', 'move seed>off');
   is(all, 'Tonight\'s meeting got postponed to tomorrow at 3pm', 'move seed>18 15:00');
@@ -60,10 +65,10 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
   is(all, 'Meeting malam ni cancel', 'cancel seed>off');
   is(all, 'Meeting malam ni tak jadi', 'cancel seed>off');
   is(all, 'Batalkan lunch dengan Ali', 'cancel ali>off');
-  is([seed, idham, car], 'Meeting malam ni postpone ke besok pagi', 'move? seed>18 9:00, idham>18 9:00');
-  is([seed, idham, car], 'Meeting dengan Idham malam ni postpone ke besok pagi', 'move idham>18 9:00');
-  is([seed, idham, car], 'Meeting budget malam ni postpone ke besok pagi', 'move idham>18 9:00');
-  is([seed, idham], 'Meeting malam ni pukul 10 postpone ke besok pagi', 'move idham>18 9:00');
+  is([seed, idham, car], 'Meeting malam ni postpone ke besok pagi', 'move? seed>18, idham>18');
+  is([seed, idham, car], 'Meeting dengan Idham malam ni postpone ke besok pagi', 'move idham>18');
+  is([seed, idham, car], 'Meeting budget malam ni postpone ke besok pagi', 'move idham>18');
+  is([seed, idham], 'Meeting malam ni pukul 10 postpone ke besok pagi', 'move idham>18');
   is(all, 'Bagitau Riana nak postpone meeting malam ni ke esok', 'move? seed>18');
   // Not a change, or not one of these
   is(all, 'Meeting dengan Farid malam ni postpone ke esok', 'none');
@@ -140,7 +145,7 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
   const iso = new Date(inDays(2, 20) - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   await T.gem(g, { model: 'x', transcript: 'Meeting dengan Riana lusa kena postpone ke esok pagi.', places: [], event: { title: 'Meeting', start: iso, time_said: true } });
   await sleep(300);
-  check('a recording moves it too', g.mergedInto === one.id && T.ev(await get(one.id)).at.getTime() === tomorrow(9) && !alarms[g.id], [g, await get(one.id)]);
+  check('a recording moves it too', g.mergedInto === one.id && T.ev(await get(one.id)).allDay && T.ev(await get(one.id)).at.getTime() === tomorrow(0) && !alarms[g.id], [g, await get(one.id)]);
   check('the brief does not say the old day', !/lusa/i.test(T.hint(await get(one.id))), T.hint(await get(one.id)));
   check('no script errors', !errors.length, errors);
   console.log(failed ? `${failed} failed` : 'all change-of-plan tests passed');

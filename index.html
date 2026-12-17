@@ -1103,7 +1103,10 @@
           // Bahasa Melayu
           new RegExp(`\\b(?:(?:pagi|petang|malam|tengah\\s*hari)\\s+(?:b?esok|lusa|ni|ini|nanti)|b?esok|lusa|hari\\s+ini|malam\\s+ini|petang\\s+ini|pagi\\s+ini|(?:hari\\s+)?(?:${MALAY_DAY_RE})(?:\\s+(?:depan|ni|ini))?)(?:\\s+(?:pagi|petang|malam|tengah\\s+hari))?(?:\\s+(?:pukul|jam|pkl)\\s+\\d{1,2}(?:[:.]\\d{2})?(?:\\s*(?:am|pm|pagi|petang|malam|tengah\\s+hari))?)?\\b`, 'gi'),
           /\b(?:pukul|jam|pkl)\s+\d{1,2}(?:[:.]\d{2})?(?:\s*(?:am|pm|pagi|petang|malam|tengah\s+hari))?\b/gi,
-          /\bminggu\s+depan\b/gi
+          /\bminggu\s+depan\b/gi,
+          // "Isnin 3 petang", "lunch Ali 1pm" (but "2 malam" is two nights)
+          /(?<![\d:.])(?:1[0-2]|[1-9])(?:[:.][0-5]\d)?\s*(?:am|pm|pagi|petang|tengah\s*hari)\b/gi,
+          /(?<![\d:.])(?:1[0-2]|[7-9])(?:[:.][0-5]\d)?\s*malam\b/gi
         ];
         // Spoken numbers in time phrases become digits ("pukul tiga petang" -> "pukul 3 petang").
         const rawTimes = numberWordsToDigits(raw);
@@ -2046,10 +2049,10 @@
             mem.eventAt = at.getTime();
             mem.timeEdited = true;
             delete mem.timeOff;
-            delete mem.allDaySet;
+            if (answers[id].allDay) mem.allDaySet = true; else delete mem.allDaySet;
             delete mem.reminderOff;
             mem.entities = mem.entities || { places: [], times: [], contacts: [], keywords: [] };
-            mem.entities.times = [at.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })];
+            mem.entities.times = [planWhen({ at, allDay: Boolean(answers[id].allDay) }).replace(/, all day$/, '')];
             syncPhoneReminder(mem);
           }
           await dbApi.put(mem);
@@ -2149,10 +2152,15 @@
         const ev = plainEvent(next, made);
         const prayer = !/\d/.test(next) && PRAYER_TIMES.find(([re]) => re.test(next));
         const hasDay = DAY_RE.test(next) || Boolean(calendarDate(next, made)) || Boolean(relativeKind(next)) || /\b(?:ni|ini|nanti|tonight)\b/i.test(next);
+        const cal = calendarDate(next, made);
+        const rest = cal ? next.replace(cal.phrase, ' ') : next;
+        const exact = relativeKind(next) === 'short' || /\b(?:pukul|pkl|jam|at)\s*\d|\d{1,2}[:.]\d{2}|\b\d{1,2}\s*(?:am|pm|o'?clock|pagi|petang|malam|tengah\s?hari)\b/i.test(rest);
         let out = null;
         if (hasDay && ev) {
           out = { at: new Date(ev.at), allDay: ev.allDay };
           if (prayer) { out.at.setHours(prayer[1], prayer[2], 0, 0); out.allDay = false; }
+          // "Ke besok pagi" names no time, and 9:00 would only be a guess: all day, until a time is set.
+          else if (!exact && startOfDay(out.at).getTime() !== startOfDay(old.at).getTime()) out = { at: startOfDay(out.at), allDay: true };
         } else if (!hasDay && (prayer || saysClock(next) || /^\d/.test(next))) {
           // Only a time ("tukar ke pukul 10"): the same day, and the same half of it.
           const c = parseNaturalTimeToDate(next, made);
@@ -2163,7 +2171,7 @@
         }
         // Gemini heard the recording: its time is better when it's about the same day.
         const g = mem.eventAt ? noteEvent(mem) : null;
-        if (g && (out ? !g.allDay && hasDay && startOfDay(g.at).getTime() === startOfDay(out.at).getTime() : Math.abs(g.at - old.at) > 600000)) {
+        if (g && (out ? !out.allDay && !g.allDay && hasDay && startOfDay(g.at).getTime() === startOfDay(out.at).getTime() : Math.abs(g.at - old.at) > 600000)) {
           out = { at: new Date(g.at), allDay: g.allDay };
         }
         return out || { off: true };
@@ -3426,40 +3434,49 @@
             <p class="text-xs text-ev-muted pt-1">Or pick a date and time:</p>
             <div class="flex gap-2">
               <input type="date" id="teDate" value="${dateVal}" class="flex-1 min-w-0 rounded-lg bg-ev-bg border border-ev-border px-2 py-2 text-ev-text">
-              <input type="time" id="teTime" value="${timeVal}" class="w-28 rounded-lg bg-ev-bg border border-ev-border px-2 py-2 text-ev-text">
+              <input type="time" id="teTime" value="${timeVal}" class="w-28 rounded-lg bg-ev-bg border border-ev-border px-2 py-2 text-ev-text ${ev && ev.allDay ? 'hidden' : ''}">
             </div>
+            <label class="flex items-center justify-between gap-3 py-1"><span>All day, no time yet</span><input type="checkbox" id="teAllDay" class="w-5 h-5 shrink-0" ${ev && ev.allDay ? 'checked' : ''}></label>
             <div class="flex gap-2 pt-1">
               <button type="button" data-close class="flex-1 py-2 rounded-lg bg-ev-bg border border-ev-border">Cancel</button>
               <button type="button" data-save class="flex-1 py-2 rounded-lg bg-ev-emerald text-ev-bg font-semibold">Save</button>
             </div>
           </div>`;
         document.body.appendChild(wrap);
-        const apply = async (at, exact) => {
+        const allDayBox = wrap.querySelector('#teAllDay');
+        allDayBox.addEventListener('change', () => {
+          const time = wrap.querySelector('#teTime');
+          time.classList.toggle('hidden', allDayBox.checked);
+          if (!allDayBox.checked && !time.value) time.value = `${pad(ALL_DAY_RING_HOUR)}:00`;
+        });
+        const apply = async (at, exact, allDay = false) => {
           const fresh = await dbApi.get(id);
           if (!fresh || isNaN(at.getTime())) return;
-          if (at.getTime() <= Date.now()) {
-            showNotice('That time has already passed. Pick a later one.', 4000);
+          if (allDay ? at < startOfDay(new Date()) : at.getTime() <= Date.now()) {
+            showNotice(allDay ? 'That day has already passed. Pick a later one.' : 'That time has already passed. Pick a later one.', 4000);
             return;
           }
           wrap.remove();
           fresh.eventAt = at.getTime();
           fresh.timeEdited = true;
           delete fresh.timeOff;
-          delete fresh.allDaySet;
+          if (allDay) fresh.allDaySet = true; else delete fresh.allDaySet;
           delete fresh.reminderOff;
           delete fresh.reminderRangLate;
           if (exact) fresh.reminderLeadMin = 0; // "in 5 minutes" rings at that moment
           fresh.entities = fresh.entities || { places: [], times: [], contacts: [], keywords: [] };
           if (!(fresh.entities.times || []).length) {
-            fresh.entities.times = [at.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })];
+            fresh.entities.times = [planWhen({ at, allDay }).replace(/, all day$/, '')];
           }
           const hadAlarm = Boolean(fresh.reminderFireAt);
           syncPhoneReminder(fresh, { edited: true });
           await dbApi.put(fresh);
           await refreshMemoriesFromDb();
-          const atText = at.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+          const atText = planWhen({ at, allDay });
           if (!canSetPhoneReminders()) {
             showNotice(`Time set to ${atText}`, 4000);
+          } else if (leftToBrief(fresh)) {
+            showNotice(`Set to ${atText}. It's in your morning brief until you give it a time.`, 5000);
           } else if (fresh.reminderFireAt) {
             const fireText = new Date(fresh.reminderFireAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
             const problem = reminderProblems()[0];
@@ -3477,7 +3494,9 @@
           if (e.target.closest('[data-save]')) {
             const d = wrap.querySelector('#teDate').value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
             const tm = wrap.querySelector('#teTime').value.match(/^(\d{2}):(\d{2})/);
-            if (!d || !tm) return showNotice('Pick both a date and a time.', 3000);
+            if (!d) return showNotice('Pick a date.', 3000);
+            // An emptied time means the same as All day.
+            if (allDayBox.checked || !tm) return apply(new Date(+d[1], +d[2] - 1, +d[3]), false, true);
             apply(new Date(+d[1], +d[2] - 1, +d[3], +tm[1], +tm[2]), false);
           }
         });
