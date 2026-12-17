@@ -4314,7 +4314,7 @@
         topic: 'M9.600 3 8.900 7.500H4.500v2.2h4.050l-.7 4.600H3.500v2.2h4l-.7 4.500h2.250l.7-4.500h4.600l-.7 4.500h2.250l.7-4.500h4.400v-2.2h-4.050l.7-4.600h4.350V7.500h-4l.7-4.500h-2.250l-.7 4.500h-4.600l.7-4.500zm1.200 6.700h4.600l-.7 4.600h-4.600z',
         memory: 'M5 3h14v12l-6 6H5zm3 4v2h8V7zm0 4v2h5v-2z'
       };
-      const MAP_MIN_ZOOM = 0.15;
+      const MAP_MIN_ZOOM = 0.05;
       const MAP_MAX_ZOOM = 4;
 
       const graphEngine = {
@@ -4326,6 +4326,7 @@
         panY: 0,
         zoom: 1,
         shape: 1, // over 1 on an upright phone: the map grows as tall as the screen
+        fitted: true, // showing everything; stays so until a finger or button moves the map
         heat: 0, // how much the layout still moves; it settles and stops
         fling: null,
         glide: null,
@@ -4437,6 +4438,7 @@
           const dpr = window.devicePixelRatio || 1;
           canvas.width = Math.max(1, Math.floor(rect.width * dpr));
           canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+          if (this.fitted) this.fitView(0);
           this.redraw();
         },
 
@@ -4494,6 +4496,7 @@
           this.glideTo(px - (px - base.x) * f, py - (py - base.y) * f, z);
         },
         fitView(ms = 320) {
+          this.fitted = true;
           const on = this.nodes.filter((n) => this.shown(n));
           if (!on.length) return;
           const { w, h } = this.size();
@@ -4637,7 +4640,11 @@
             f.vy *= slow;
             if (Math.hypot(f.vx, f.vy) < 0.02) this.fling = null;
           }
-          if (this.heat) this.stepPhysics();
+          if (this.heat) {
+            this.stepPhysics();
+            // Still spreading out (many notes, or a slow phone): keep all of it in view.
+            if (this.fitted && !this.glide && !this.draggingNode) this.fitView(0);
+          }
           this.draw();
           if (this.heat || this.glide || this.fling) this.redraw();
         },
@@ -4649,13 +4656,13 @@
           el.graphModal.classList.remove('hidden');
           renderMapLegend();
           // Laid out before it shows, so nothing swims about under the finger.
+          this.fitted = true;
           this.heat = this.nodes.length && this.nodes.every((n) => this.places.has(n.id)) ? 0 : 1;
           const box = el.brainCanvas.parentElement.getBoundingClientRect();
           this.shape = Math.max(0.5, Math.min(2.1, box.height / Math.max(1, box.width)));
           const start = performance.now();
           while (this.heat && performance.now() - start < 350) this.stepPhysics();
-          this.resizeCanvas();
-          this.fitView(0);
+          this.resizeCanvas(); // and fits it to the screen
         },
 
         close() {
@@ -4725,6 +4732,7 @@
             if (on) graphEngine.hidden.add(kind); else graphEngine.hidden.delete(kind);
             graphEngine.hoveredNode = null;
             renderMapLegend();
+            if (graphEngine.fitted) graphEngine.fitView();
             graphEngine.redraw();
           });
           el.graphLegend.appendChild(b);
@@ -6750,8 +6758,8 @@
         el.graphModal.classList.add('hidden');
       };
       el.closeGraphBtn.addEventListener('click', closeMap);
-      el.graphZoomInBtn.addEventListener('click', () => graphEngine.glideZoom(1.5));
-      el.graphZoomOutBtn.addEventListener('click', () => graphEngine.glideZoom(1 / 1.5));
+      el.graphZoomInBtn.addEventListener('click', () => { graphEngine.fitted = false; graphEngine.glideZoom(1.5); });
+      el.graphZoomOutBtn.addEventListener('click', () => { graphEngine.fitted = false; graphEngine.glideZoom(1 / 1.5); });
       el.graphResetViewBtn.addEventListener('click', () => graphEngine.fitView());
       window.addEventListener('resize', () => {
         if (graphEngine.isOpen) graphEngine.resizeCanvas();
@@ -6778,6 +6786,7 @@
         try { el.brainCanvas.setPointerCapture(e.pointerId); } catch (_) {}
         T.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         graphEngine.fling = graphEngine.glide = null;
+        graphEngine.fitted = false;
         T.trail = [];
         if (T.fingers.size === 2) {
           const now = twoFingers();
@@ -6893,6 +6902,7 @@
       el.brainCanvas.addEventListener('wheel', (e) => {
         e.preventDefault();
         graphEngine.fling = graphEngine.glide = null;
+        graphEngine.fitted = false;
         graphEngine.zoomAt(e.clientX, e.clientY, Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * 0.0022));
       }, { passive: false });
 

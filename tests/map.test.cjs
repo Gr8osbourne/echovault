@@ -142,6 +142,18 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
 
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
   await sleep(200); await start(texts); await reset(); await shot('map-light');
+  // Many notes: the layout is still spreading when it shows
+  const whole = () => page.evaluate(() => { const m = window.__t.map; const { w, h } = m.size(); const leg = document.getElementById('graphLegend').offsetHeight; return m.nodes.filter((n) => { const s = m.spot(n, w, h); return s.x < 0 || s.x > w || s.y < 0 || s.y > h - leg; }).length; });
+  const words = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango'.split(' ');
+  const lots = Array.from({ length: 260 }, (_, i) => `${words[i % 20]}${i % 37} ${words[(i * 7) % 20]}${i % 29} ${words[(i * 3) % 20]}`);
+  await page.evaluate(() => { window.__t.map.close(); window.__t.map.places.clear(); }); await start(lots);
+  const early = [(await view()).heat > 0, await whole()];
+  await sleep(1500);
+  check('many notes: all in view from the start and while it settles', early[0] && early[1] === 0 && await whole() === 0, [early, await whole()]);
+  await swipe([[200, 300]], [[200, 500]]); a = await view(); await touch('touchEnd', []);
+  check('a touch takes over', !(await page.evaluate(() => window.__t.map.fitted)));
+  await page.evaluate(() => window.__t.map.close()); await start(texts);
+  check('opened again after moving it: fits again', await whole() === 0 && await page.evaluate(() => window.__t.map.fitted));
   await page.evaluate(() => window.__t.map.close()); await start([]); await sleep(200);
   check('no script errors', !errors.length, errors);
   console.log(failed ? `${failed} failed` : 'all map tests passed');
