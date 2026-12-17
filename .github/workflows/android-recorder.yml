@@ -67,6 +67,8 @@ jobs:
           NODE_PATH=/tmp/evtest/node_modules node tests/change.test.cjs index.html
           NODE_PATH=/tmp/evtest/node_modules node tests/background.test.cjs index.html
           NODE_PATH=/tmp/evtest/node_modules node tests/all-day-brief.test.cjs index.html
+          (cd /tmp/evtest && npm install --no-audit --no-fund puppeteer-core@23 tailwindcss@3 postcss@8 >/dev/null)
+          NODE_PATH=/tmp/evtest/node_modules node tests/map.test.cjs index.html
           mkdir -p /tmp/evjava
           javac -encoding UTF-8 -d /tmp/evjava android/app/src/main/java/my/echovault/recorder/{ReminderBuckets,BriefText,ReviewPick}.java tests/*.java
           java -cp /tmp/evjava my.echovault.recorder.ReminderBucketsTest

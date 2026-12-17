@@ -708,44 +708,26 @@
   <!-- ==================== 6. INTERACTIVE HUB-CLUSTERED MEMORY WEB (<canvas>) ==================== -->
   <div id="graphModal" class="hidden fixed inset-0 z-50 flex flex-col bg-ev-bg">
     <!-- Graph Top Bar -->
-    <div class="shrink-0 px-4 py-3 border-b border-ev-border bg-ev-surface/90 backdrop-blur-md flex flex-wrap items-center justify-between gap-2">
-      <div class="flex items-center gap-3">
-        <h2 class="text-sm font-semibold text-ev-text">Memory map</h2>
-        <div class="hidden sm:flex items-center gap-3 text-[11px] font-mono text-ev-muted">
-          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-ev-cyan"></span>Places</span>
-          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-ev-amber"></span>Contacts</span>
-          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-ev-purple"></span>Topics</span>
-          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-ev-emerald"></span>Memories</span>
-        </div>
-      </div>
-
-      <div class="flex items-center gap-1.5">
-        <button id="graphZoomOutBtn" type="button" class="px-2.5 py-1 rounded-lg text-xs font-mono bg-ev-bg border border-ev-border text-ev-muted hover:text-ev-text">-</button>
-        <button id="graphResetViewBtn" type="button" class="px-2.5 py-1 rounded-lg text-xs font-mono bg-ev-bg border border-ev-border text-ev-muted hover:text-ev-text">Fit</button>
-        <button id="graphZoomInBtn" type="button" class="px-2.5 py-1 rounded-lg text-xs font-mono bg-ev-bg border border-ev-border text-ev-muted hover:text-ev-text">+</button>
-        <button id="closeGraphBtn" type="button" class="ml-2 px-3 py-1 rounded-lg text-xs font-medium bg-ev-surfaceHover border border-ev-border text-ev-text hover:border-ev-muted transition">
-          Close
-        </button>
-      </div>
+    <div class="shrink-0 px-4 py-3 border-b border-ev-border bg-ev-surface flex items-center justify-between gap-2">
+      <h2 class="text-base font-semibold text-ev-text">Memory map</h2>
+      <button id="closeGraphBtn" type="button" class="h-10 px-4 rounded-full text-sm font-medium bg-ev-surfaceHover text-ev-text hover:bg-ev-surfaceHighest transition">Close</button>
     </div>
 
     <!-- Canvas Container -->
     <div class="relative flex-1 overflow-hidden">
-      <canvas id="brainCanvas" class="w-full h-full block cursor-grab active:cursor-grabbing"></canvas>
+      <canvas id="brainCanvas" style="touch-action: none;" class="w-full h-full block cursor-grab active:cursor-grabbing" aria-label="Map of your notes and what they share"></canvas>
 
-      <!-- Mobile Legend & Hint -->
-      <div class="pointer-events-none absolute bottom-4 left-4 right-4 flex flex-wrap items-end justify-between gap-2">
-        <div class="pointer-events-auto px-3 py-2 rounded-xl glass-surface border border-ev-border text-[11px] text-ev-muted space-y-1">
-          <div class="flex sm:hidden items-center gap-2.5 font-mono">
-            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-ev-cyan"></span>Place</span>
-            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-ev-amber"></span>Contact</span>
-            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-ev-purple"></span>Topic</span>
-            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-ev-emerald"></span>Note</span>
+      <div class="pointer-events-none absolute bottom-3 left-3 right-3 space-y-3">
+        <div class="flex items-end justify-between gap-2">
+          <div id="graphHoverBadge" class="hidden px-3 py-1.5 rounded-xl bg-ev-surfaceHighest text-xs text-ev-text"></div>
+          <div class="pointer-events-auto ml-auto flex flex-col rounded-full bg-ev-surfaceHighest text-ev-text shadow-lg overflow-hidden">
+            <button id="graphZoomInBtn" type="button" aria-label="Zoom in" class="w-12 h-12 flex items-center justify-center active:bg-ev-border"><svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+            <button id="graphZoomOutBtn" type="button" aria-label="Zoom out" class="w-12 h-12 flex items-center justify-center active:bg-ev-border"><svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
+            <button id="graphResetViewBtn" type="button" aria-label="Show everything" class="w-12 h-12 flex items-center justify-center active:bg-ev-border"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
           </div>
-          <div>Drag background to pan · Scroll/Pinch to zoom · Tap any node to recall</div>
         </div>
-
-        <div id="graphHoverBadge" class="hidden px-3 py-1.5 rounded-xl glass-surface border border-ev-border text-xs font-mono text-ev-text"></div>
+        <!-- Legend: tap one to hide or show it -->
+        <div id="graphLegend" role="group" aria-label="Show on the map" class="pointer-events-auto grid grid-cols-4 gap-1 p-1 rounded-full bg-ev-surface sm:max-w-md"></div>
       </div>
     </div>
   </div>
@@ -2727,6 +2709,7 @@
         graphZoomInBtn: document.getElementById('graphZoomInBtn'),
         closeGraphBtn: document.getElementById('closeGraphBtn'),
         graphHoverBadge: document.getElementById('graphHoverBadge'),
+        graphLegend: document.getElementById('graphLegend'),
         undoToast: document.getElementById('undoToast'),
         undoToastMsg: document.getElementById('undoToastMsg'),
         undoToastBtn: document.getElementById('undoToastBtn')
@@ -4317,150 +4300,134 @@
       /* ==========================================================================
        * 9. INTERACTIVE HUB-CLUSTERED MEMORY WEB (<canvas> SPRING-REPULSION)
        * ========================================================================== */
+      // Fixed colours, never from the wallpaper (they used to come out as four greys), and a shape
+      // and icon of its own for each kind, so the map reads without relying on colour.
+      const MAP_KINDS = {
+        place: { name: 'Places', dark: '#4DA3FF', light: '#0B62C4' },
+        contact: { name: 'People', dark: '#FFB224', light: '#A85400' },
+        topic: { name: 'Topics', dark: '#C792FF', light: '#7B35C9' },
+        memory: { name: 'Notes', dark: '#3DDC84', light: '#117A37' }
+      };
+      const MAP_ICONS = { // 24 x 24
+        place: 'M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.800 7-13a7 7 0 0 0-7-7zm0 9.600a2.600 2.600 0 1 1 0-5.200 2.600 2.600 0 0 1 0 5.200z',
+        contact: 'M12 12a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9zm0 2.2c-4.600 0-8.500 2.300-8.500 5.500V21h17v-1.300c0-3.200-3.900-5.500-8.500-5.500z',
+        topic: 'M9.600 3 8.900 7.500H4.500v2.2h4.050l-.7 4.600H3.500v2.2h4l-.7 4.500h2.250l.7-4.500h4.600l-.7 4.500h2.250l.7-4.500h4.400v-2.2h-4.050l.7-4.600h4.350V7.500h-4l.7-4.500h-2.250l-.7 4.500h-4.600l.7-4.500zm1.200 6.700h4.600l-.7 4.600h-4.600z',
+        memory: 'M5 3h14v12l-6 6H5zm3 4v2h8V7zm0 4v2h5v-2z'
+      };
+      const MAP_MIN_ZOOM = 0.15;
+      const MAP_MAX_ZOOM = 4;
+
       const graphEngine = {
         nodes: [],
         edges: [],
+        hidden: new Set(), // kinds switched off in the legend
+        places: new Map(), // where each node was, so the map looks the same next time
         panX: 0,
         panY: 0,
         zoom: 1,
+        shape: 1, // over 1 on an upright phone: the map grows as tall as the screen
+        heat: 0, // how much the layout still moves; it settles and stops
+        fling: null,
+        glide: null,
         rafId: null,
         isOpen: false,
         draggingNode: null,
-        isPanning: false,
-        dragMoved: false,
-        lastPointer: { x: 0, y: 0 },
         hoveredNode: null,
+
+        kindOf(n) { return n.kind === 'hub' ? n.hubType : 'memory'; },
+        shown(n) { return !this.hidden.has(this.kindOf(n)); },
 
         buildFromMemories(memories) {
           const nodeMap = new Map();
           const edges = [];
-
-          const ensureHub = (type, label, color) => {
-            const key = `${type}:${label.toLowerCase()}`;
-            if (!nodeMap.has(key)) {
-              const angle = Math.random() * Math.PI * 2;
-              const dist = 70 + Math.random() * 110;
-              nodeMap.set(key, {
-                id: key,
-                kind: 'hub',
-                hubType: type,
-                label,
-                color,
-                radius: 15,
-                x: Math.cos(angle) * dist,
-                y: Math.sin(angle) * dist,
-                vx: 0,
-                vy: 0,
-                degree: 0
-              });
-            }
-            return nodeMap.get(key);
+          const add = (node) => {
+            const old = this.places.get(node.id);
+            const i = nodeMap.size;
+            const angle = i * 2.399963; // a sunflower: even, and the same every time
+            const dist = 26 * Math.sqrt(i + 1);
+            nodeMap.set(node.id, { x: old ? old.x : Math.cos(angle) * dist, y: old ? old.y : Math.sin(angle) * dist, vx: 0, vy: 0, degree: 0, ...node });
+            return nodeMap.get(node.id);
+          };
+          const hub = (type, label) => {
+            const id = `${type}:${label.toLowerCase()}`;
+            return nodeMap.get(id) || add({ id, kind: 'hub', hubType: type, label });
           };
 
-          memories.forEach((m, idx) => {
-            const memId = m.id;
-            const angle = (idx / Math.max(1, memories.length)) * Math.PI * 2;
-            const dist = 120 + Math.random() * 90;
-            const shortLabel = (m.transcript || '').slice(0, 26) + ((m.transcript || '').length > 26 ? '…' : '');
-            const memNode = {
-              id: memId,
-              kind: 'memory',
-              memory: m,
-              label: shortLabel,
-              color: evHex('emerald'),
-              radius: 9,
-              x: Math.cos(angle) * dist,
-              y: Math.sin(angle) * dist,
-              vx: 0,
-              vy: 0,
-              degree: 0
+          const people = new Set(memories.flatMap((m) => ((m.entities || {}).contacts || []).map((c) => c.toLowerCase())));
+          memories.forEach((m) => {
+            const text = (m.transcript || '').replace(/\s+/g, ' ').trim();
+            const note = add({ id: m.id, kind: 'memory', memory: m, label: text.length > 24 ? `${text.slice(0, 23).trim()}…` : text });
+            const ents = m.entities || {};
+            const link = (type, label) => {
+              const h = hub(type, label);
+              h.degree++;
+              note.degree++;
+              edges.push({ source: note, target: h, strength: 0.9 });
             };
-            nodeMap.set(memId, memNode);
-
-            const ents = m.entities || { places: [], times: [], contacts: [], keywords: [] };
-            const connectHub = (type, lbl, color) => {
-              const hub = ensureHub(type, lbl, color);
-              hub.degree++;
-              memNode.degree++;
-              edges.push({ source: memNode, target: hub, strength: 0.9 });
-            };
-
-            (ents.places || []).forEach((p) => connectHub('place', p, evHex('cyan')));
-            (ents.contacts || []).forEach((c) => connectHub('contact', c, evHex('amber')));
-            (ents.keywords || []).slice(0, 3).forEach((k) => connectHub('topic', `#${k}`, evHex('purple')));
+            const spots = ents.places || [];
+            // "San Francisco Coffee" and "San Francisco Coffee Café in Menara TM" are one place here.
+            spots.filter((p) => !spots.some((q) => q !== p && p.toLowerCase().startsWith(`${q.toLowerCase()} `))).forEach((p) => link('place', p));
+            (ents.contacts || []).forEach((c) => link('contact', c));
+            (ents.keywords || []).slice(0, 3).filter((k) => !people.has(k.toLowerCase())).forEach((k) => link('topic', k)); // Riana is a person, not also a topic
           });
 
-          // Also add 1-hop memory-to-memory semantic edges
-          const seenMemEdge = new Set();
+          // Notes about similar things
+          const seen = new Set();
           memories.forEach((m) => {
             (m.links || []).forEach((lnk) => {
-              const pairKey = [m.id, lnk.targetId].sort().join('--');
-              if (seenMemEdge.has(pairKey)) return;
-              seenMemEdge.add(pairKey);
+              const pair = [m.id, lnk.targetId].sort().join('--');
+              if (seen.has(pair)) return;
+              seen.add(pair);
               const a = nodeMap.get(m.id);
               const b = nodeMap.get(lnk.targetId);
               if (a && b) edges.push({ source: a, target: b, strength: 0.35, dashed: true });
             });
           });
 
-          // Scale hub radii slightly by degree
-          for (const n of nodeMap.values()) {
-            if (n.kind === 'hub') n.radius = Math.min(24, 13 + n.degree * 2);
-          }
-
+          for (const n of nodeMap.values()) n.radius = n.kind !== 'hub' ? 11 : n.hubType === 'topic' ? Math.min(24, 10 + n.degree * 2.5) : Math.min(26, 15 + n.degree * 2);
           this.nodes = Array.from(nodeMap.values());
           this.edges = edges;
         },
 
         stepPhysics() {
           const nodes = this.nodes;
-          const edges = this.edges;
-          const repulsion = 2400;
-          const springLen = 78;
-          const springK = 0.032;
-          const gravity = 0.012;
-          const damping = 0.84;
-
+          const heat = this.heat;
           for (let i = 0; i < nodes.length; i++) {
             const a = nodes[i];
             for (let j = i + 1; j < nodes.length; j++) {
               const b = nodes[j];
               const dx = b.x - a.x || 0.01;
               const dy = b.y - a.y || 0.01;
-              const distSq = Math.max(120, dx * dx + dy * dy);
-              const force = repulsion / distSq;
-              const dist = Math.sqrt(distSq);
+              const distSq = dx * dx + dy * dy;
+              if (distSq > 250000) continue;
+              const dist = Math.sqrt(distSq) || 0.1;
+              const room = a.radius + b.radius + 34; // space for a label
+              const force = (4200 / Math.max(300, distSq) + (dist < room ? (room - dist) * 0.12 : 0)) * heat;
               const fx = (dx / dist) * force;
               const fy = (dy / dist) * force;
-              a.vx -= fx;
-              a.vy -= fy;
-              b.vx += fx;
-              b.vy += fy;
+              a.vx -= fx; a.vy -= fy; b.vx += fx; b.vy += fy;
             }
           }
-
-          for (const edge of edges) {
-            const a = edge.source;
-            const b = edge.target;
+          for (const { source: a, target: b, dashed, strength } of this.edges) {
             const dx = b.x - a.x;
             const dy = b.y - a.y;
             const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-            const targetLen = edge.dashed ? springLen * 1.4 : springLen;
-            const disp = (dist - targetLen) * springK * (edge.strength || 0.7);
-            const fx = (dx / dist) * disp;
-            const fy = (dy / dist) * disp;
-            a.vx += fx;
-            a.vy += fy;
-            b.vx -= fx;
-            b.vy -= fy;
+            const pull = (dist - (dashed ? 125 : 88)) * 0.034 * strength * heat;
+            const fx = (dx / dist) * pull;
+            const fy = (dy / dist) * pull;
+            a.vx += fx; a.vy += fy; b.vx -= fx; b.vy -= fy;
           }
-
           for (const n of nodes) {
             if (n === this.draggingNode) continue;
-            n.vx = (n.vx - n.x * gravity) * damping;
-            n.vy = (n.vy - n.y * gravity) * damping;
+            n.vx = (n.vx - n.x * 0.011 * this.shape * heat) * 0.82;
+            n.vy = (n.vy - n.y * 0.011 / this.shape * heat) * 0.82;
             n.x += n.vx;
             n.y += n.vy;
+          }
+          this.heat *= 0.988;
+          if (this.heat < 0.03) {
+            this.heat = 0;
+            nodes.forEach((n) => this.places.set(n.id, { x: n.x, y: n.y }));
           }
         },
 
@@ -4470,144 +4437,299 @@
           const dpr = window.devicePixelRatio || 1;
           canvas.width = Math.max(1, Math.floor(rect.width * dpr));
           canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+          this.redraw();
         },
 
-        screenToWorld(clientX, clientY) {
+        size() {
+          const dpr = window.devicePixelRatio || 1;
+          return { w: el.brainCanvas.width / dpr, h: el.brainCanvas.height / dpr };
+        },
+        // A node on the screen: they grow slower than the map, so zooming in makes room.
+        spot(n, w, h) {
+          return { x: w / 2 + this.panX + n.x * this.zoom, y: h / 2 + this.panY + n.y * this.zoom, r: Math.max(n.kind === 'hub' ? 7 : 5, n.radius * Math.min(1.5, Math.pow(this.zoom, 0.7))) };
+        },
+        hitTest(clientX, clientY, reach = 8) {
           const rect = el.brainCanvas.getBoundingClientRect();
-          const cx = clientX - rect.left - rect.width / 2;
-          const cy = clientY - rect.top - rect.height / 2;
-          return {
-            x: (cx - this.panX) / this.zoom,
-            y: (cy - this.panY) / this.zoom
-          };
+          const { w, h } = this.size();
+          let best = null;
+          let bestOff = Infinity;
+          for (const n of this.nodes) {
+            if (!this.shown(n)) continue;
+            const s = this.spot(n, w, h);
+            const off = Math.hypot(clientX - rect.left - s.x, clientY - rect.top - s.y) - s.r;
+            if (off <= reach && off < bestOff) { best = n; bestOff = off; }
+          }
+          return best;
         },
 
-        hitTest(worldX, worldY) {
-          for (let i = this.nodes.length - 1; i >= 0; i--) {
-            const n = this.nodes[i];
-            const dx = worldX - n.x;
-            const dy = worldY - n.y;
-            const hitR = n.radius + 7;
-            if (dx * dx + dy * dy <= hitR * hitR) return n;
-          }
-          return null;
+        // ---- Moving around ----
+        panBy(dx, dy) { this.panX += dx; this.panY += dy; this.redraw(); },
+        /** Zooms with the point under the finger staying put. */
+        zoomAt(clientX, clientY, factor) {
+          const rect = el.brainCanvas.getBoundingClientRect();
+          const { w, h } = this.size();
+          const z = Math.max(MAP_MIN_ZOOM, Math.min(MAP_MAX_ZOOM, this.zoom * factor));
+          const f = z / this.zoom;
+          const px = clientX - rect.left - w / 2;
+          const py = clientY - rect.top - h / 2;
+          this.panX = px - (px - this.panX) * f;
+          this.panY = py - (py - this.panY) * f;
+          this.zoom = z;
+          this.redraw();
+        },
+        glideTo(panX, panY, zoom, ms = 260) {
+          this.fling = null;
+          this.glide = { from: { x: this.panX, y: this.panY, z: this.zoom }, to: { x: panX, y: panY, z: zoom }, start: performance.now(), ms };
+          this.redraw();
+        },
+        /** The same as zoomAt, gently; with no point, around the middle. */
+        glideZoom(factor, clientX, clientY) {
+          const rect = el.brainCanvas.getBoundingClientRect();
+          const { w, h } = this.size();
+          const base = this.glide ? this.glide.to : { x: this.panX, y: this.panY, z: this.zoom };
+          const z = Math.max(MAP_MIN_ZOOM, Math.min(MAP_MAX_ZOOM, base.z * factor));
+          const px = clientX === undefined ? 0 : clientX - rect.left - w / 2;
+          const py = clientY === undefined ? 0 : clientY - rect.top - h / 2;
+          const f = z / base.z;
+          this.glideTo(px - (px - base.x) * f, py - (py - base.y) * f, z);
+        },
+        fitView(ms = 320) {
+          const on = this.nodes.filter((n) => this.shown(n));
+          if (!on.length) return;
+          const { w, h } = this.size();
+          const below = el.graphLegend ? el.graphLegend.offsetHeight + 24 : 90;
+          const xs = on.map((n) => n.x);
+          const ys = on.map((n) => n.y);
+          const minX = Math.min(...xs) - 40, maxX = Math.max(...xs) + 40, minY = Math.min(...ys) - 30, maxY = Math.max(...ys) + 44;
+          const z = Math.max(MAP_MIN_ZOOM, Math.min(1.4, (w - 16) / (maxX - minX), (h - below - 16) / (maxY - minY)));
+          const x = -((minX + maxX) / 2) * z;
+          const y = -((minY + maxY) / 2) * z - below / 2 + 4;
+          if (ms) return this.glideTo(x, y, z, ms);
+          this.panX = x; this.panY = y; this.zoom = z;
+          this.redraw();
         },
 
         draw() {
           const canvas = el.brainCanvas;
           const ctx = canvas.getContext('2d');
           const dpr = window.devicePixelRatio || 1;
-          const w = canvas.width / dpr;
-          const h = canvas.height / dpr;
-
-          ctx.save();
-          ctx.scale(dpr, dpr);
-          ctx.fillStyle = evHex('bg');
+          const { w, h } = this.size();
+          const theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+          const bg = evHex('bg');
+          const textColor = evHex('text');
+          const font = 'Roboto, system-ui, sans-serif';
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.fillStyle = bg;
           ctx.fillRect(0, 0, w, h);
 
-          // Subtle background grid
-          ctx.strokeStyle = evHex('border') + '59';
-          ctx.lineWidth = 1;
-          const gridStep = 48 * this.zoom;
-          if (gridStep > 14) {
-            const offsetX = ((w / 2 + this.panX) % gridStep + gridStep) % gridStep;
-            const offsetY = ((h / 2 + this.panY) % gridStep + gridStep) % gridStep;
-            ctx.beginPath();
-            for (let x = offsetX; x < w; x += gridStep) {
-              ctx.moveTo(x, 0);
-              ctx.lineTo(x, h);
-            }
-            for (let y = offsetY; y < h; y += gridStep) {
-              ctx.moveTo(0, y);
-              ctx.lineTo(w, y);
-            }
-            ctx.stroke();
+          // Faint dots, so a move shows even where there are no notes
+          let step = 48 * this.zoom;
+          while (step < 26) step *= 2;
+          while (step > 84) step /= 2;
+          ctx.fillStyle = `${evHex('border')}99`;
+          for (let x = (((w / 2 + this.panX) % step) + step) % step; x < w; x += step) {
+            for (let y = (((h / 2 + this.panY) % step) + step) % step; y < h; y += step) ctx.fillRect(x - 0.75, y - 0.75, 1.5, 1.5);
           }
 
           if (!this.nodes.length) {
             ctx.fillStyle = evHex('muted');
-            ctx.font = '13px Inter, sans-serif';
+            ctx.font = `14px ${font}`;
             ctx.textAlign = 'center';
-            ctx.fillText('No memories yet — record a thought to see your memory map.', w / 2, h / 2);
-            ctx.restore();
+            ctx.fillText('No notes yet. Record one to see your map.', w / 2, h / 2);
             return;
           }
 
-          ctx.translate(w / 2 + this.panX, h / 2 + this.panY);
-          ctx.scale(this.zoom, this.zoom);
+          const at = new Map();
+          for (const n of this.nodes) if (this.shown(n)) at.set(n, this.spot(n, w, h));
+          const color = (n) => MAP_KINDS[this.kindOf(n)][theme];
 
-          // Draw edges
-          for (const edge of this.edges) {
+          ctx.lineWidth = 1.6;
+          for (const e of this.edges) {
+            const a = at.get(e.source);
+            const b = at.get(e.target);
+            if (!a || !b) continue;
             ctx.beginPath();
-            if (edge.dashed) {
-              ctx.setLineDash([4, 4]);
-              ctx.strokeStyle = evHex('purple') + '40';
-            } else {
-              ctx.setLineDash([]);
-              ctx.strokeStyle = evHex('muted') + '3D';
-            }
-            ctx.lineWidth = 1.2 / Math.sqrt(this.zoom);
-            ctx.moveTo(edge.source.x, edge.source.y);
-            ctx.lineTo(edge.target.x, edge.target.y);
+            ctx.setLineDash(e.dashed ? [3, 5] : []);
+            ctx.strokeStyle = `${color(e.target)}${e.dashed ? '73' : '66'}`;
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
             ctx.stroke();
           }
           ctx.setLineDash([]);
 
-          // Draw nodes
-          for (const n of this.nodes) {
-            const isHovered = n === this.hoveredNode;
-
-            // Soft glow
-            ctx.beginPath();
-            ctx.arc(n.x, n.y, n.radius + (isHovered ? 6 : 3), 0, Math.PI * 2);
-            ctx.fillStyle = n.color + (isHovered ? '44' : '1F');
+          const visible = [...at].filter(([, s]) => s.x > -60 && s.x < w + 60 && s.y > -60 && s.y < h + 60);
+          for (const [n, s] of visible) {
+            const kind = this.kindOf(n);
+            const c = color(n);
+            mapShape(ctx, kind, s.x, s.y, s.r + 2.5); // a gap around it, so lines and neighbours don't touch
+            ctx.fillStyle = bg;
             ctx.fill();
-
-            // Node body
-            ctx.beginPath();
-            ctx.arc(n.x, n.y, n.radius, 0, Math.PI * 2);
-            ctx.fillStyle = n.kind === 'hub' ? evHex('surface') : n.color;
+            if (n === this.hoveredNode) {
+              mapShape(ctx, kind, s.x, s.y, s.r + 6);
+              ctx.fillStyle = `${c}55`;
+              ctx.fill();
+            }
+            mapShape(ctx, kind, s.x, s.y, s.r);
+            ctx.fillStyle = c;
             ctx.fill();
-            ctx.lineWidth = n.kind === 'hub' ? 2.2 : 1.5;
-            ctx.strokeStyle = n.color;
-            ctx.stroke();
-
-            // Label
-            if (n.kind === 'hub' || isHovered || this.zoom >= 1.15) {
-              ctx.font = n.kind === 'hub' ? '600 11px Inter, sans-serif' : '10px JetBrains Mono, monospace';
-              ctx.textAlign = 'center';
-              ctx.fillStyle = evHex('text');
-              ctx.fillText(n.label, n.x, n.y + n.radius + 13);
+            if (s.r >= 8) {
+              const size = s.r * 1.2;
+              ctx.save();
+              ctx.translate(s.x - size / 2, s.y - size / 2);
+              ctx.scale(size / 24, size / 24);
+              ctx.fillStyle = theme === 'dark' ? '#101418' : '#FFFFFF';
+              ctx.fill(mapIcon(kind), 'evenodd');
+              ctx.restore();
             }
           }
 
-          ctx.restore();
+          // Names, the most connected first; one that would cover something waits until you zoom in.
+          const rank = (n) => (n === this.hoveredNode ? 1000 : 0) + (n.kind === 'hub' ? 100 + n.degree * 10 + (n.hubType === 'topic' ? 0 : 25) : 0);
+          this.named = new Set();
+          const taken = visible.map(([n, s]) => ({ n, l: s.x - s.r, r: s.x + s.r, t: s.y - s.r, b: s.y + s.r }));
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.lineJoin = 'round';
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = bg;
+          for (const [n, s] of visible.sort((a, b) => rank(b[0]) - rank(a[0]))) {
+            if (n.kind !== 'hub' && this.zoom < 1.25 && n !== this.hoveredNode) continue;
+            const name = n.label.length > 22 ? `${n.label.slice(0, 21).trim()}…` : n.label;
+            ctx.font = n.kind === 'hub' ? `600 13px ${font}` : `12px ${font}`;
+            const half = ctx.measureText(name).width / 2 + 2;
+            // Under it, else above, right or left of it
+            const free = [[s.x, s.y + s.r + 4], [s.x, s.y - s.r - 19], [s.x + s.r + half + 4, s.y - 7], [s.x - s.r - half - 4, s.y - 7]]
+              .map(([x, t]) => ({ x, l: x - half, r: x + half, t, b: t + 15 }))
+              .filter((q) => !taken.some((o) => o.n !== n && o.l < q.r && o.r > q.l && o.t < q.b && o.b > q.t));
+            const box = free.find((q) => q.l >= 2 && q.r <= w - 2) || free[0]; // whole on the screen if it can be
+            if (!box) continue;
+            taken.push(box);
+            this.named.add(n.label);
+            ctx.strokeText(name, box.x, box.t);
+            ctx.fillStyle = n.kind === 'hub' ? textColor : evHex('muted');
+            ctx.fillText(name, box.x, box.t);
+          }
         },
 
-        loop() {
+        // Draws only while something moves, so an open map doesn't drain the battery.
+        redraw() {
+          if (this.isOpen && !this.rafId) this.rafId = requestAnimationFrame((t) => this.frame(t));
+        },
+        frame(now) {
+          this.rafId = null;
           if (!this.isOpen) return;
-          this.stepPhysics();
+          if (this.glide) {
+            const g = this.glide;
+            const k = Math.min(1, Math.max(0, (now - g.start) / g.ms));
+            const e = 1 - Math.pow(1 - k, 3);
+            this.zoom = g.from.z * Math.pow(g.to.z / g.from.z, e);
+            this.panX = g.from.x + (g.to.x - g.from.x) * e;
+            this.panY = g.from.y + (g.to.y - g.from.y) * e;
+            if (k >= 1) this.glide = null;
+          } else if (this.fling) {
+            const f = this.fling;
+            const dt = Math.min(40, Math.max(0, now - f.last));
+            f.last = now;
+            this.panX += f.vx * dt;
+            this.panY += f.vy * dt;
+            const slow = Math.exp(-dt / 325);
+            f.vx *= slow;
+            f.vy *= slow;
+            if (Math.hypot(f.vx, f.vy) < 0.02) this.fling = null;
+          }
+          if (this.heat) this.stepPhysics();
           this.draw();
-          this.rafId = requestAnimationFrame(() => this.loop());
+          if (this.heat || this.glide || this.fling) this.redraw();
         },
 
         open(memories) {
           this.isOpen = true;
-          this.panX = 0;
-          this.panY = 0;
-          this.zoom = 1;
+          this.fling = this.glide = this.hoveredNode = this.draggingNode = null;
           this.buildFromMemories(memories);
           el.graphModal.classList.remove('hidden');
+          renderMapLegend();
+          // Laid out before it shows, so nothing swims about under the finger.
+          this.heat = this.nodes.length && this.nodes.every((n) => this.places.has(n.id)) ? 0 : 1;
+          const box = el.brainCanvas.parentElement.getBoundingClientRect();
+          this.shape = Math.max(0.5, Math.min(2.1, box.height / Math.max(1, box.width)));
+          const start = performance.now();
+          while (this.heat && performance.now() - start < 350) this.stepPhysics();
           this.resizeCanvas();
-          this.loop();
+          this.fitView(0);
         },
 
         close() {
           this.isOpen = false;
           if (this.rafId) cancelAnimationFrame(this.rafId);
           this.rafId = null;
+          this.nodes.forEach((n) => this.places.set(n.id, { x: n.x, y: n.y }));
         }
       };
+
+      const mapIcons = {};
+      function mapIcon(kind) { return mapIcons[kind] || (mapIcons[kind] = new Path2D(MAP_ICONS[kind])); }
+      // Place: rounded square. Person: circle. Topic: hexagon. Note: page with a cut corner.
+      function mapShape(ctx, kind, x, y, r) {
+        ctx.beginPath();
+        if (kind === 'contact') return ctx.arc(x, y, r, 0, Math.PI * 2);
+        if (kind === 'topic') {
+          for (let i = 0; i < 6; i++) {
+            const a = (Math.PI / 3) * i;
+            ctx[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * r * 1.08, y + Math.sin(a) * r * 1.08);
+          }
+          return ctx.closePath();
+        }
+        const s = r * 0.92;
+        if (kind === 'place') return ctx.roundRect(x - s, y - s, s * 2, s * 2, r * 0.38);
+        ctx.moveTo(x - s * 0.85, y - s);
+        ctx.lineTo(x + s * 0.3, y - s);
+        ctx.lineTo(x + s * 0.85, y - s * 0.45);
+        ctx.lineTo(x + s * 0.85, y + s);
+        ctx.lineTo(x - s * 0.85, y + s);
+        ctx.closePath();
+      }
+
+      // The legend is drawn with the map's own shapes; a tap hides or shows that kind.
+      function renderMapLegend() {
+        const theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+        const dpr = Math.max(2, window.devicePixelRatio || 1);
+        el.graphLegend.innerHTML = '';
+        for (const [kind, k] of Object.entries(MAP_KINDS)) {
+          const count = graphEngine.nodes.filter((n) => graphEngine.kindOf(n) === kind).length;
+          const on = !graphEngine.hidden.has(kind);
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.dataset.kind = kind;
+          b.setAttribute('aria-pressed', String(on));
+          b.setAttribute('aria-label', `${k.name}, ${count}`);
+          b.className = `flex items-center justify-center gap-1.5 h-11 px-2 rounded-full border text-[13px] font-medium text-ev-text ${on ? '' : 'opacity-45 line-through'}`;
+          b.style.borderColor = on ? k[theme] : 'transparent';
+          b.style.backgroundColor = on ? `${k[theme]}2E` : 'transparent';
+          const c = document.createElement('canvas');
+          c.width = c.height = Math.round(22 * dpr);
+          c.style.cssText = 'width:22px;height:22px;flex:none';
+          const ctx = c.getContext('2d');
+          if (ctx) {
+            ctx.scale(dpr, dpr);
+            mapShape(ctx, kind, 11, 11, 10);
+            ctx.fillStyle = k[theme];
+            ctx.fill();
+            ctx.translate(5, 5);
+            ctx.scale(0.5, 0.5);
+            ctx.fillStyle = theme === 'dark' ? '#101418' : '#FFFFFF';
+            ctx.fill(mapIcon(kind), 'evenodd');
+          }
+          b.appendChild(c);
+          b.appendChild(document.createTextNode(k.name));
+          b.addEventListener('click', () => {
+            if (on) graphEngine.hidden.add(kind); else graphEngine.hidden.delete(kind);
+            graphEngine.hoveredNode = null;
+            renderMapLegend();
+            graphEngine.redraw();
+          });
+          el.graphLegend.appendChild(b);
+        }
+      }
 
       /* ==========================================================================
        * 10. UPGRADE QUEUED SIMULATION & SEED DEMO & SYNC JSON
@@ -6623,95 +6745,155 @@
       el.notesTabToday.addEventListener('click', () => { state.notesTab = 'today'; state.recallQuery = ''; state.recallFilterTag = ''; el.askSearchInput.value = ''; el.notesList.scrollTop = 0; renderNotes(); });
       el.notesTabTimeline.addEventListener('click', () => { state.notesTab = 'timeline'; state.recallQuery = ''; state.recallFilterTag = ''; el.askSearchInput.value = ''; el.notesList.scrollTop = 0; renderNotes(); });
       el.notesTabAgenda.addEventListener('click', () => { state.notesTab = 'agenda'; state.recallQuery = ''; state.recallFilterTag = ''; el.askSearchInput.value = ''; el.notesList.scrollTop = 0; renderNotes(); });
-      el.closeGraphBtn.addEventListener('click', () => {
+      const closeMap = () => {
         graphEngine.close();
         el.graphModal.classList.add('hidden');
-      });
-      el.graphZoomInBtn.addEventListener('click', () => {
-        graphEngine.zoom = Math.min(2.8, graphEngine.zoom * 1.2);
-      });
-      el.graphZoomOutBtn.addEventListener('click', () => {
-        graphEngine.zoom = Math.max(0.35, graphEngine.zoom / 1.2);
-      });
-      el.graphResetViewBtn.addEventListener('click', () => {
-        graphEngine.panX = 0;
-        graphEngine.panY = 0;
-        graphEngine.zoom = 1;
-      });
+      };
+      el.closeGraphBtn.addEventListener('click', closeMap);
+      el.graphZoomInBtn.addEventListener('click', () => graphEngine.glideZoom(1.5));
+      el.graphZoomOutBtn.addEventListener('click', () => graphEngine.glideZoom(1 / 1.5));
+      el.graphResetViewBtn.addEventListener('click', () => graphEngine.fitView());
       window.addEventListener('resize', () => {
         if (graphEngine.isOpen) graphEngine.resizeCanvas();
       });
 
+      /* Touch, as in a maps app: one finger moves the map from anywhere, also from a note, and it
+       * glides on when let go. Two fingers zoom: pinch, or slide both up (in) and down (out).
+       * Double-tap zooms in; double-tap and hold, then slide, zooms with one finger. A mouse can
+       * also drag a note. The canvas has touch-action: none, or the browser takes the finger over
+       * after a few pixels. */
+      const mapTouch = { fingers: new Map(), two: null, tap: null, lastTap: null, slide: null, trail: [] };
+      const openMapNode = (n) => {
+        closeMap();
+        if (n.kind === 'hub') openRecallDrawer(n.label, `${n.hubType}: ${n.label}`);
+        else openRecallDrawer(n.memory.transcript.split(/\s+/).slice(0, 4).join(' '), 'Selected Memory');
+      };
+      const twoFingers = () => {
+        const [a, b] = [...mapTouch.fingers.values()];
+        return { d: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      };
+
       el.brainCanvas.addEventListener('pointerdown', (e) => {
-        const world = graphEngine.screenToWorld(e.clientX, e.clientY);
-        const hit = graphEngine.hitTest(world.x, world.y);
-        graphEngine.dragMoved = false;
-        graphEngine.lastPointer = { x: e.clientX, y: e.clientY };
-        if (hit) {
-          graphEngine.draggingNode = hit;
-        } else {
-          graphEngine.isPanning = true;
+        const T = mapTouch;
+        try { el.brainCanvas.setPointerCapture(e.pointerId); } catch (_) {}
+        T.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        graphEngine.fling = graphEngine.glide = null;
+        T.trail = [];
+        if (T.fingers.size === 2) {
+          const now = twoFingers();
+          T.two = { start: now, last: now, mode: '' };
+          T.tap = T.slide = null;
+          graphEngine.draggingNode = null;
+          return;
         }
-        el.brainCanvas.setPointerCapture(e.pointerId);
+        if (T.fingers.size > 2) return;
+        const hit = graphEngine.hitTest(e.clientX, e.clientY, e.pointerType === 'mouse' ? 3 : 10);
+        T.tap = { x: e.clientX, y: e.clientY, t: e.timeStamp, hit };
+        const again = T.lastTap && !hit && e.timeStamp - T.lastTap.t < 320 && Math.hypot(e.clientX - T.lastTap.x, e.clientY - T.lastTap.y) < 45;
+        T.slide = again ? { x: e.clientX, y: e.clientY, moved: false } : null;
+        T.lastTap = null;
+        if (hit && e.pointerType === 'mouse') graphEngine.draggingNode = hit;
       });
 
       el.brainCanvas.addEventListener('pointermove', (e) => {
-        const dx = e.clientX - graphEngine.lastPointer.x;
-        const dy = e.clientY - graphEngine.lastPointer.y;
-        if (Math.abs(dx) > 2 || Math.abs(dy) > 2) graphEngine.dragMoved = true;
-        graphEngine.lastPointer = { x: e.clientX, y: e.clientY };
+        const T = mapTouch;
+        const was = T.fingers.get(e.pointerId);
+        if (!was) { // a mouse with no button down
+          const hover = e.pointerType === 'mouse' ? graphEngine.hitTest(e.clientX, e.clientY, 3) : null;
+          if (hover === graphEngine.hoveredNode) return;
+          graphEngine.hoveredNode = hover;
+          graphEngine.redraw();
+          el.brainCanvas.style.cursor = hover ? 'pointer' : 'grab';
+          el.graphHoverBadge.classList.toggle('hidden', !hover);
+          if (hover) {
+            el.graphHoverBadge.textContent = hover.kind === 'hub'
+              ? `${hover.label} · ${hover.degree} ${hover.degree === 1 ? 'note' : 'notes'}`
+              : hover.memory.transcript.slice(0, 80);
+          }
+          return;
+        }
+        const dx = e.clientX - was.x;
+        const dy = e.clientY - was.y;
+        T.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-        const world = graphEngine.screenToWorld(e.clientX, e.clientY);
+        if (T.two) {
+          if (T.fingers.size !== 2) return;
+          const now = twoFingers();
+          const { start, last } = T.two;
+          const spread = Math.abs(now.d - start.d);
+          const slid = Math.abs(now.y - start.y);
+          if (!T.two.mode && Math.max(spread, slid) > 12) T.two.mode = spread >= slid * 0.6 ? 'pinch' : 'slide';
+          if (T.two.mode === 'slide' && spread > 45) T.two.mode = 'pinch';
+          if (T.two.mode === 'pinch') {
+            graphEngine.panBy(now.x - last.x, now.y - last.y);
+            graphEngine.zoomAt(now.x, now.y, now.d / last.d);
+          } else if (T.two.mode === 'slide') {
+            graphEngine.zoomAt(start.x, start.y, Math.exp((last.y - now.y) / 150));
+          }
+          T.two.last = now;
+          return;
+        }
+        if (T.tap && Math.hypot(e.clientX - T.tap.x, e.clientY - T.tap.y) > 8) T.tap = null;
+        if (T.slide) {
+          if (!T.tap) T.slide.moved = true;
+          if (T.slide.moved) graphEngine.zoomAt(T.slide.x, T.slide.y, Math.exp(dy / 130));
+          return;
+        }
         if (graphEngine.draggingNode) {
-          graphEngine.draggingNode.x = world.x;
-          graphEngine.draggingNode.y = world.y;
-          graphEngine.draggingNode.vx = 0;
-          graphEngine.draggingNode.vy = 0;
+          const n = graphEngine.draggingNode;
+          if (T.tap) return;
+          n.x += dx / graphEngine.zoom;
+          n.y += dy / graphEngine.zoom;
+          n.vx = n.vy = 0;
+          graphEngine.heat = Math.max(graphEngine.heat, 0.25);
+          graphEngine.redraw();
           return;
         }
-        if (graphEngine.isPanning) {
-          graphEngine.panX += dx;
-          graphEngine.panY += dy;
-          return;
-        }
-
-        const hover = graphEngine.hitTest(world.x, world.y);
-        graphEngine.hoveredNode = hover;
-        if (hover) {
-          el.brainCanvas.style.cursor = 'pointer';
-          el.graphHoverBadge.textContent = hover.kind === 'hub'
-            ? `${hover.hubType.toUpperCase()}: ${hover.label} (${hover.degree} linked)`
-            : `MEMORY: ${hover.memory.transcript.slice(0, 55)}…`;
-          el.graphHoverBadge.classList.remove('hidden');
-        } else {
-          el.brainCanvas.style.cursor = 'grab';
-          el.graphHoverBadge.classList.add('hidden');
-        }
+        graphEngine.panBy(dx, dy);
+        T.trail.push({ t: e.timeStamp, x: e.clientX, y: e.clientY });
+        while (T.trail.length > 2 && e.timeStamp - T.trail[0].t > 90) T.trail.shift();
       });
 
-      el.brainCanvas.addEventListener('pointerup', (e) => {
-        const clickedNode = !graphEngine.dragMoved ? graphEngine.draggingNode : null;
+      const mapPointerEnd = (e) => {
+        const T = mapTouch;
+        if (!T.fingers.delete(e.pointerId)) return;
         graphEngine.draggingNode = null;
-        graphEngine.isPanning = false;
-        try { el.brainCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
-
-        if (clickedNode) {
-          graphEngine.close();
-          el.graphModal.classList.add('hidden');
-          if (clickedNode.kind === 'hub') {
-            const q = clickedNode.label.replace(/^#/, '');
-            openRecallDrawer(q, `${clickedNode.hubType}: ${clickedNode.label}`);
-          } else if (clickedNode.kind === 'memory') {
-            const q = clickedNode.memory.transcript.split(/\s+/).slice(0, 4).join(' ');
-            openRecallDrawer(q, 'Selected Memory');
+        if (T.two) {
+          if (T.fingers.size < 2) T.two = null; // the finger still down goes on moving the map
+          T.trail = [];
+          return;
+        }
+        const { tap, slide, trail } = T;
+        T.tap = T.slide = null;
+        if (e.type === 'pointercancel') return;
+        if (slide) {
+          if (!slide.moved) graphEngine.glideZoom(1.9, slide.x, slide.y);
+          return;
+        }
+        if (tap && e.timeStamp - tap.t < 600) {
+          if (tap.hit) openMapNode(tap.hit);
+          else T.lastTap = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+          return;
+        }
+        // Let go while moving: glide on
+        const first = trail[0];
+        const last = trail[trail.length - 1];
+        if (first && last && last.t > first.t && e.timeStamp - last.t < 60) {
+          const vx = (last.x - first.x) / (last.t - first.t);
+          const vy = (last.y - first.y) / (last.t - first.t);
+          if (Math.hypot(vx, vy) > 0.12) {
+            graphEngine.fling = { vx, vy, last: performance.now() };
+            graphEngine.redraw();
           }
         }
-      });
+      };
+      el.brainCanvas.addEventListener('pointerup', mapPointerEnd);
+      el.brainCanvas.addEventListener('pointercancel', mapPointerEnd);
 
       el.brainCanvas.addEventListener('wheel', (e) => {
         e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.1 : 0.91;
-        graphEngine.zoom = Math.max(0.35, Math.min(2.8, graphEngine.zoom * factor));
+        graphEngine.fling = graphEngine.glide = null;
+        graphEngine.zoomAt(e.clientX, e.clientY, Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * 0.0022));
       }, { passive: false });
 
       // Keyboard Escape to close modals
