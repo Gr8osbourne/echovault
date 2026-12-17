@@ -352,6 +352,34 @@ final class NativeBridge {
         WeeklyReview.ack(activity.getApplicationContext(), json);
     }
 
+    /** Changed plans where more than one note fits (see ChangeQuestions). */
+    @JavascriptInterface
+    public void setChangeQuestions(String json) {
+        ChangeQuestions.save(activity.getApplicationContext(), json);
+    }
+
+    /** A question came up while EchoVault isn't on the screen: a silent notification. */
+    @JavascriptInterface
+    public void notifyChangeQuestion() {
+        ChangeQuestions.ask(activity.getApplicationContext());
+    }
+
+    /** Answers given outside the app: {note id: the plan's id, or "none"}. */
+    @JavascriptInterface
+    public String changeAnswers() {
+        return ChangeQuestions.answers(activity).toString();
+    }
+
+    @JavascriptInterface
+    public void ackChangeAnswers(String json) {
+        ChangeQuestions.ack(activity.getApplicationContext(), json);
+    }
+
+    @JavascriptInterface
+    public boolean appVisible() {
+        return MainActivity.visible;
+    }
+
     /** Reads today's brief now, to hear how it sounds. */
     @JavascriptInterface
     public void tryBrief() {

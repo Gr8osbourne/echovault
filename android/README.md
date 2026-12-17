@@ -67,3 +67,11 @@ from then; shorter leads don't apply). The morning brief reads it after the note
 time from the note's ⏰ chip and it becomes an ordinary reminder.
 
 "Sebelum 22 hari bulan" or "before Friday" goes on the day before, the last day to do it. A clock time ("sebelum pukul 5") stays on its day.
+
+## Changed plans
+
+"Meeting malam ni postpone ke besok pagi" moves the meeting you already noted instead of adding another
+(also tangguh, anjak, tukar ke, reschedule; cancel and batal take it off the list). One note that fits moves at
+once, with Undo on the note. When more than one fits equally, EchoVault asks: in the app right away, otherwise
+with a silent notification and "1 to confirm" on top of the Reminders window. With no new time said, the plan
+goes to No time yet. Nothing is ever deleted: what you said stays in Timeline.

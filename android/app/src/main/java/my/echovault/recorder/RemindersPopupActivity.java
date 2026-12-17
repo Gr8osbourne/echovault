@@ -38,14 +38,14 @@ public class RemindersPopupActivity extends Activity {
         size();
     }
 
-    private boolean showingNoTime = false;
+    private boolean showingOver = false; // another window is on top of this one
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (!showingNoTime) return;
-        // Back from the notes with no time: one may have been given a time, so fill the list again.
-        showingNoTime = false;
+        if (!showingOver) return;
+        // Back from the notes with no time or a question: something may have moved, so fill the list again.
+        showingOver = false;
         ((ViewGroup) findViewById(R.id.popup_rows)).removeAllViews();
         fill();
         size();
@@ -82,6 +82,7 @@ public class RemindersPopupActivity extends Activity {
             rows.addView(v);
             return;
         }
+        toConfirm(inflater, rows);
         List<List<ReminderBuckets.Note>> groups =
                 ReminderBuckets.group(RemindersWidgetProvider.load(this), now, ZoneId.systemDefault());
         for (int b = 0; b < groups.size(); b++) {
@@ -104,16 +105,31 @@ public class RemindersPopupActivity extends Activity {
         ((TextView) v.findViewById(R.id.no_time_count)).setText(n == 0 ? getString(R.string.reminders_none) : n + "  ›");
         if (n > 0) {
             v.setOnClickListener(x -> {
-                // It slides up over this window, which stays underneath and is there again when it closes.
-                showingNoTime = true;
-                startActivity(new Intent(this, ReviewPopupActivity.class).putExtra(ReviewPopupActivity.EXTRA_ALL, true)
-                        .putExtra(ReviewPopupActivity.EXTRA_HEIGHT, getWindow().getDecorView().getHeight()));
-                overridePendingTransition(0, 0);
+                slideOver(new Intent(this, ReviewPopupActivity.class).putExtra(ReviewPopupActivity.EXTRA_ALL, true));
             });
         } else {
             v.setBackground(null);
         }
         return v;
+    }
+
+    /** First line, only when there's a question: "1 to confirm", about a changed plan. */
+    private void toConfirm(LayoutInflater inflater, ViewGroup rows) {
+        int n = ChangeQuestions.open(this).size();
+        if (n == 0) return;
+        View v = inflater.inflate(R.layout.popup_no_time, rows, false);
+        v.findViewById(R.id.no_time_line).setVisibility(View.GONE);
+        ((TextView) v.findViewById(R.id.no_time_label)).setText(getString(R.string.change_waiting, n));
+        ((TextView) v.findViewById(R.id.no_time_count)).setText("›");
+        v.setOnClickListener(x -> slideOver(new Intent(this, ChangePopupActivity.class)));
+        rows.addView(v);
+    }
+
+    /** It slides up over this window, which stays underneath and is there again when it closes. */
+    private void slideOver(Intent window) {
+        showingOver = true;
+        startActivity(window.putExtra(SlidePopupActivity.EXTRA_HEIGHT, getWindow().getDecorView().getHeight()));
+        overridePendingTransition(0, 0);
     }
 
     private void showCount(TextView count, int left) {

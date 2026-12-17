@@ -1602,6 +1602,7 @@
           const meridiem = (clockMatch[3] || '').toLowerCase();
           if (meridiem === 'pm' && hour < 12) hour += 12;
           if (meridiem === 'am' && hour === 12) hour = 0;
+          if (!meridiem && hour > 7 && hour < 12 && /evening|tonight/.test(txt)) hour += 12; // "malam ni pukul 10"
           if (!meridiem && hour <= 7 && !txt.includes('morning')) {
             // Heuristic: "at 3" usually means 3pm unless morning is specified
             hour += 12;
@@ -1703,7 +1704,7 @@
       // until a time is set. It comes first on its day and rings once, at 9:00 that morning.
       const ALL_DAY_RING_HOUR = 9;
       const CLOCK_RE = /\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s*(?:a\.?m|p\.?m)\b|\b(?:pukul|pkl)\b|\bjam\s+\d|\bat\s+\d{1,2}\b|\bo'?clock\b|\b(?:pagi|petang|malam|tengah ?hari|midnight|noon|morning|afternoon|evening|tonight|breakfast|lunch|dinner|sarapan|subuh|zohor|zuhur|asar|maghrib|isyak?)\b/i;
-      const DAY_RE = /\b(?:esok|lusa|hari ini|today|tomorrow|minggu|week|isnin|selasa|rabu|khamis|jumaat|sabtu|ahad|monday|tuesday|wednesday|thursday|friday|saturday|sunday|days?)\b/i;
+      const DAY_RE = /\b(?:b?esok|lusa|hari ini|today|tomorrow|minggu|week|isnin|selasa|rabu|khamis|jumaat|sabtu|ahad|monday|tuesday|wednesday|thursday|friday|saturday|sunday|days?)\b/i;
       function saysClock(text) { return CLOCK_RE.test(numberWordsToDigits(String(text || '').toLowerCase())); }
 
       // Gemini has to put some time on a day: midnight, or the start of a working day.
@@ -1738,6 +1739,8 @@
       // at is the day before it. A time set by hand wins. "In 10 minutes" counts from
       // when it was said, so the phrase parser does it exactly. Then Gemini's reading, then the parser.
       function noteEvent(mem) {
+        // Said about another note's plan, or its plan was put off with no new time.
+        if (mem.mergedInto || mem.timeOff) return null;
         const times = (mem.entities && mem.entities.times) || [];
         const t = times[0] || '';
         if (!t && !mem.eventAt) return null;
@@ -1745,7 +1748,7 @@
         let at;
         let allDay = false;
         let relative = false;
-        if (mem.timeEdited && mem.eventAt) at = new Date(mem.eventAt);
+        if (mem.timeEdited && mem.eventAt) { at = new Date(mem.eventAt); allDay = Boolean(mem.allDaySet); }
         else if (relativeKind(t) === 'short') { at = parseNaturalTimeToDate(t, made); relative = true; }
         else if (mem.eventAt) { at = new Date(mem.eventAt); allDay = geminiDayOnly(mem, at); }
         else {
@@ -1756,7 +1759,7 @@
         }
         if (!at || isNaN(at.getTime())) return null;
         if (allDay) at = startOfDay(at);
-        if (allDay && at > startOfDay(new Date(made)) && saidBefore(mem, at)) {
+        if (allDay && !mem.allDaySet && at > startOfDay(new Date(made)) && saidBefore(mem, at)) {
           const before = at;
           at = new Date(before);
           at.setDate(at.getDate() - 1);
@@ -1970,7 +1973,7 @@
       function setReviewNote(mem) {
         const text = (mem.transcript || '').replace(/\s+/g, ' ').trim();
         const waits = text && text !== QUEUED_PLACEHOLDER && text !== NO_SPEECH_PLACEHOLDER && mem.transcriptionTier !== 'queued'
-          && !mem.doneAt && !mem.keepOnly && !noteEvent(mem);
+          && !mem.doneAt && !mem.keepOnly && !mem.mergedInto && !noteEvent(mem);
         if (!waits) { reviewNotes.delete(mem.id); return; }
         reviewNotes.set(mem.id, { id: mem.id, created: mem.createdAt || 0, title: text.slice(0, 200), say: noteHint(mem) });
       }
@@ -1984,7 +1987,7 @@
           at: ev.at.getTime(),
           allDay: ev.allDay,
           title: (mem.transcript || '').replace(/\s+/g, ' ').trim().slice(0, 140),
-          place: ((mem.entities && mem.entities.places) || [])[0] || '',
+          place: [((mem.entities && mem.entities.places) || [])[0], movedFromText(mem)].filter(Boolean).join(' · '),
           say: noteHint(mem)
         });
       }
@@ -2008,6 +2011,7 @@
         clearTimeout(widgetPushTimer);
         widgetPushTimer = setTimeout(() => {
           pushReviewNotes();
+          pushChangeQuestions();
           const from = startOfDay(new Date()).getTime();
           const list = [...widgetNotes.values()].filter((n) => n.at >= from).sort((a, b) => a.at - b.at).slice(0, WIDGET_MAX_NOTES);
           const json = JSON.stringify(list);
@@ -2041,6 +2045,8 @@
             const at = new Date(answers[id].at);
             mem.eventAt = at.getTime();
             mem.timeEdited = true;
+            delete mem.timeOff;
+            delete mem.allDaySet;
             delete mem.reminderOff;
             mem.entities = mem.entities || { places: [], times: [], contacts: [], keywords: [] };
             mem.entities.times = [at.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })];
@@ -2065,6 +2071,367 @@
         }
         try { localStorage.setItem(ALL_DAY_ALERT_KEY, now); } catch (_) {}
         await refreshMemoriesFromDb();
+      }
+
+      /* ---- Changed plans (v0.33) ----
+       * "Meeting malam ni kena postpone ke besok pagi" isn't a new meeting: it moves the one already
+       * noted. One note that fits is moved at once (with Undo); when several fit equally, the app asks
+       * which; when none does, it's an ordinary note. Found by words alone, the same for every way a
+       * note gets its text. The note that said it stays in Timeline (mergedInto). */
+      const MOVE_RE = /\b(?:postpon(?:e|ed|ing)|reschedul(?:e|ed|ing)|push(?:ed)?\s+back|bring\s+forward|(?:di)?tunda(?:kan)?|(?:di|ter)?tangguh(?:kan)?|(?:di|ter)?anjak(?:kan)?|(?:di)?awalkan|(?:di)?tukar(?=\s+(?:ke|kepada|jadi|masa|hari|tarikh|meeting|mesyuarat|appointment|temu\s?janji|call|kelas|class|lunch|dinner)\b)|moved(?=\s+to\b)|(?:di)?pindah(?:kan)?(?=\s+ke\b))(?![a-z])/i;
+      const WEAK_MOVE_RE = /^(?:(?:di)?tukar|moved|(?:di)?pindah(?:kan)?)$/i; // only with a new time
+      const CANCEL_RE = /\b(?:cancel(?:l?ed|ling)?|(?:di|ter)?batal(?:kan)?|called\s+off|(?:tak|tidak|x)\s+jadi)(?![a-z])/i;
+      const NOT_CHANGED_RE = /\b(?:jangan|don'?t|do\s+not|not|never|tak|tidak|belum|bukan|kalau|jika|if|unless)\s+(?:[\w']+\s+)?$/i;
+      const PLAN_KINDS = [
+        /\b(?:meetings?|meet|mesyuarat|jumpa|appointments?|temu\s?janji|discussion|discuss|bincang|perbincangan|perjumpaan|interview|presentation)\b/i,
+        /\b(?:call|panggilan|telefon)\b/i, /\b(?:dinner|makan\s+malam)\b/i, /\b(?:lunch|makan\s+tengah\s?hari)\b/i, /\b(?:breakfast|sarapan)\b/i,
+        /\b(?:kelas|class|training|latihan|kursus)\b/i, /\b(?:doktor|doctor|dentist|klinik|clinic)\b/i, /\b(?:gym|futsal|badminton|bola)\b/i,
+        /\b(?:party|kenduri|wedding|majlis|event|program)\b/i, /\b(?:flight|trip)\b/i
+      ];
+      const PLAN_FILLER = new Set(['nampak', 'gaya', 'gayanya', 'rasa', 'rasanya', 'kot', 'dulu', 'terus', 'jadi', 'kata', 'cakap', 'minta', 'punya', 'sekali',
+        'maybe', 'mungkin', 'new', 'time', 'masa', 'tarikh', 'also', 'sekarang', 'kali', 'yang', 'online', 'have', 'has', 'been', 'got', 'please', 'semalam', 'balik']);
+      const NEW_TIME_RE = new RegExp(`^(?:(?:hari|tarikh|the|next|this|coming|lepas|selepas|after|around|sekitar|dalam|at|on|pada)\\s+)*(?:\\d|pukul|pkl|jam|b?esok|lusa|malam|pagi|petang|tengah|minggu|bulan\\s+depan|week|month|tomorrow|tonight|today|ini|morning|afternoon|evening|noon|subuh|zohor|zuhur|asar|maghrib|isyak?|${MALAY_DAY_RE}|monday|tuesday|wednesday|thursday|friday|saturday|sunday|${MONTH_RE}\\s+\\d)`, 'i');
+      const PRAYER_TIMES = [[/\bsubuh\b/i, 6, 30], [/\bzoh?hor|\bzuhur\b/i, 13, 30], [/\basar\b/i, 17, 0], [/\bmaghrib\b/i, 19, 45], [/\bisyak?\b/i, 20, 45]];
+
+      function planWhen(ev) {
+        return ev.allDay ? `${new Date(ev.at).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}, all day`
+          : new Date(ev.at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+      }
+      function plainEvent(text, made) {
+        return noteEvent({ createdAt: made, transcript: text, entities: { times: extractEntities(text).times } });
+      }
+
+      // What the note says: { kind: 'move' | 'cancel', ref: words about the old plan, next: words about
+      // the new time ('' when none), sure } or null.
+      function readChange(raw) {
+        const all = numberWordsToDigits(String(raw || '')).replace(/\b([ap])\.\s?m\.?(?![a-z])/gi, '$1m').replace(/\s+/g, ' ').trim();
+        const move = MOVE_RE.exec(all);
+        const m = move || CANCEL_RE.exec(all);
+        if (!m || NOT_CHANGED_RE.test(all.slice(0, m.index))) return null;
+        const start = Math.max(0, ...[...all.slice(0, m.index).matchAll(/[.!?]\s+/g)].map((x) => x.index + x[0].length));
+        const stop = /[.!?](?:\s|$)/.exec(all.slice(m.index));
+        const before = all.slice(start, m.index).trim();
+        const after = all.slice(m.index + m[0].length, stop ? m.index + stop.index : undefined).trim();
+        const isPlan = (t) => PLAN_KINDS.some((k) => k.test(t));
+        let sure = !/\b(?:maybe|mungkin|might)\b/i.test(before)
+          && !(/\b(?:ask|tell|call|remind|tanya|bagitau|beritahu|minta|suruh|whatsapp|email|text|message)\b/i.test(before) && /\b(?:to|nak|untuk|supaya)\s*$/i.test(before));
+        let next = '';
+        let ref = `${before} ${after}`;
+        if (move) {
+          for (const c of after.matchAll(/(?:^|\s)(?:ke|kepada|to|until|till|jadi|sampai|pada|on)\s+/gi)) {
+            const tail = after.slice(c.index + c[0].length);
+            if (NEW_TIME_RE.test(tail)) { next = tail; ref = `${before} ${after.slice(0, c.index)}`; break; }
+          }
+          if (!next && NEW_TIME_RE.test(after)) { next = after; ref = before; }
+          if (!next && isPlan(before) && extractEntities(after).times.length) { next = after; ref = before; }
+          if (WEAK_MOVE_RE.test(m[0]) && !next) return null;
+        } else if (!isPlan(ref)) {
+          // "Cancel Netflix esok" is a thing to do. "Servis kereta esok cancel" is a change.
+          if (before.split(' ').filter((w) => w.length >= 3 && !STOPWORDS.has(w.toLowerCase()) && !PLAN_FILLER.has(w.toLowerCase())).length < 1) return null;
+          sure = false;
+        }
+        // "Meeting dengan Ali malam ni. Kena postpone." names the plan in the sentence before.
+        if (!isPlan(ref) && !extractEntities(ref).times.length) ref = `${all.slice(0, start)} ${ref}`;
+        return { kind: move ? 'move' : 'cancel', ref: ref.trim(), next: next.trim(), sure };
+      }
+
+      function planWords(text) {
+        let t = String(text || '').toLowerCase();
+        PLAN_KINDS.forEach((k) => { t = t.replace(new RegExp(k.source, 'gi'), ' '); });
+        return new Set(t.split(/[^\p{L}\d]+/u).filter((w) => w.length >= 3 && !/^\d+$/.test(w) && !STOPWORDS.has(w) && !PLAN_FILLER.has(w)
+          && !MOVE_RE.test(w) && !CANCEL_RE.test(w)));
+      }
+
+      // The new time for a plan: { at, allDay }, { off: true } when none was said.
+      function movedEvent(next, old, mem) {
+        if (!next) return { off: true };
+        const made = mem.createdAt || Date.now();
+        const ev = plainEvent(next, made);
+        const prayer = !/\d/.test(next) && PRAYER_TIMES.find(([re]) => re.test(next));
+        const hasDay = DAY_RE.test(next) || Boolean(calendarDate(next, made)) || Boolean(relativeKind(next)) || /\b(?:ni|ini|nanti|tonight)\b/i.test(next);
+        let out = null;
+        if (hasDay && ev) {
+          out = { at: new Date(ev.at), allDay: ev.allDay };
+          if (prayer) { out.at.setHours(prayer[1], prayer[2], 0, 0); out.allDay = false; }
+        } else if (!hasDay && (prayer || saysClock(next) || /^\d/.test(next))) {
+          // Only a time ("tukar ke pukul 10"): the same day, and the same half of it.
+          const c = parseNaturalTimeToDate(next, made);
+          const at = new Date(old.at);
+          at.setHours(prayer ? prayer[1] : c.getHours(), prayer ? prayer[2] : c.getMinutes(), 0, 0);
+          if (!prayer && !old.allDay && at.getHours() < 12 && old.at.getHours() >= 12 && !/\b(?:am|pagi|morning)\b/i.test(next)) at.setHours(at.getHours() + 12);
+          out = { at, allDay: false };
+        }
+        // Gemini heard the recording: its time is better when it's about the same day.
+        const g = mem.eventAt ? noteEvent(mem) : null;
+        if (g && (out ? !g.allDay && hasDay && startOfDay(g.at).getTime() === startOfDay(out.at).getTime() : Math.abs(g.at - old.at) > 600000)) {
+          out = { at: new Date(g.at), allDay: g.allDay };
+        }
+        return out || { off: true };
+      }
+
+      // { kind, sure, options: [{ id, at, allDay, off }] } or null; the best fits only, soonest first.
+      function findChange(mem) {
+        if (!mem || mem.changeSeen || !mem.transcript || mem.transcriptionTier === 'queued') return null;
+        const said = readChange(mem.transcript);
+        if (!said) return null;
+        const made = mem.createdAt || Date.now();
+        const today = startOfDay(new Date(made));
+        const { ref } = said;
+        const refTimes = extractEntities(ref).times;
+        const refEv = refTimes.length ? plainEvent(ref, made) : null;
+        const refDay = refEv && (DAY_RE.test(ref) || calendarDate(ref, made) || /\b(?:ni|ini|nanti|tonight)\b/i.test(ref)) ? startOfDay(refEv.at) : null;
+        const refWeekday = new RegExp(`\\b(?:${MALAY_DAY_RE}|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\\b`, 'i').test(ref);
+        const refClock = refEv && !refEv.allDay && refTimes.some((t) => /\d/.test(t) && saysClock(t));
+        const part = /\b(?:malam|tonight|evening|night|maghrib|isyak?)\b/i.test(ref) ? [18, 24] : /\b(?:pagi|morning|subuh)\b/i.test(ref) ? [0, 12]
+          : /\b(?:petang|afternoon|asar)\b/i.test(ref) ? [12, 20] : /\b(?:tengah ?hari|noon|zohor)\b/i.test(ref) ? [11, 16] : null;
+        const kinds = PLAN_KINDS.filter((k) => k.test(ref));
+        const names = extractEntities(ref).contacts.map((c) => c.toLowerCase()).filter((c) => !PLAN_KINDS.some((k) => k.test(c)));
+        const words = planWords(ref);
+        const hasWord = (text, w) => new RegExp(`(?<![\\p{L}\\d])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\d])`, 'iu').test(text);
+        let fits = [];
+        for (const c of state.memories) {
+          if (c.id === mem.id || c.doneAt || c.mergedInto || c.changeAsk || c.transcriptionTier === 'queued' || (c.createdAt || 0) >= made) continue;
+          const ev = noteEvent(c);
+          if (!ev || ev.at < today || ev.at - today > 366 * 86400000) continue;
+          const day = startOfDay(ev.at).getTime();
+          if (refDay && day !== refDay.getTime() && !(refWeekday && Math.abs(refDay.getTime() - day - 7 * 86400000) < 7200000)) continue;
+          const clockOff = Math.abs((ev.at.getHours() * 60 + ev.at.getMinutes()) - (refEv ? refEv.at.getHours() * 60 + refEv.at.getMinutes() : 0));
+          if (!ev.allDay && refClock && clockOff > 30 && Math.abs(clockOff - 720) > 30) continue; // 10 can be either
+          if (!ev.allDay && part && (ev.at.getHours() < part[0] || ev.at.getHours() >= part[1])) continue;
+          const text = c.transcript || '';
+          const kind = kinds.some((k) => k.test(text));
+          const named = names.filter((n) => hasWord(text, n)).length;
+          const own = planWords(text);
+          const shared = [...words].filter((w) => own.has(w)).length;
+          if (!kind && !named && !shared) continue;
+          if (names.length && !named) continue; // "meeting dengan Ali" isn't the one with Riana
+          if (kinds.length && !kind && !named && shared < 2) continue;
+          fits.push({ c, ev, weak: !kind && !named && shared < 2 && !refDay, score: (kind ? 2 : 0) + named * 3 + Math.min(3, shared) * 2 + (refClock && !ev.allDay ? 2 : 0) });
+        }
+        if (!fits.length) return null;
+        const best = Math.max(...fits.map((f) => f.score));
+        fits = fits.filter((f) => f.score === best).sort((a, b) => a.ev.at - b.ev.at);
+        const options = fits.map((f) => ({ id: f.c.id, ...(said.kind === 'cancel' ? { off: true } : movedEvent(said.next, f.ev, mem)), was: f.ev }))
+          .filter((o) => o.off || o.at.getTime() !== o.was.at.getTime() || o.allDay !== o.was.allDay)
+          .map((o) => ({ id: o.id, off: Boolean(o.off), at: o.off ? 0 : o.at.getTime(), allDay: Boolean(o.allDay) })).slice(0, 3);
+        if (!options.length) return null;
+        return { kind: said.kind, sure: said.sure && !fits[0].weak && options.length === 1, options };
+      }
+
+      const PLAN_FIELDS = ['eventAt', 'timeEdited', 'allDaySet', 'timeOff', 'doneAt', 'reminderOff', 'reminderRangLate', 'movedFrom'];
+      // A copy of the note with its plan changed; nothing is saved.
+      function withChange(target, kind, option, note) {
+        const ev = noteEvent(target);
+        const t = { ...target, entities: { ...(target.entities || {}) } };
+        const back = { times: [...((target.entities || {}).times || [])] };
+        PLAN_FIELDS.forEach((f) => { if (target[f] !== undefined) back[f] = target[f]; });
+        t.movedFrom = { kind, at: ev ? ev.at.getTime() : 0, allDay: Boolean(ev && ev.allDay), noteId: note.id, said: note.transcript, back };
+        delete t.reminderRangLate;
+        if (kind === 'cancel') { t.doneAt = Date.now(); return t; }
+        delete t.reminderOff;
+        delete t.timeOff;
+        delete t.allDaySet;
+        if (option.off) { t.timeOff = true; return t; }
+        t.eventAt = option.at;
+        t.timeEdited = true;
+        if (option.allDay) t.allDaySet = true;
+        t.entities.times = [planWhen({ at: option.at, allDay: option.allDay }).replace(/, all day$/, '')];
+        return t;
+      }
+
+      async function makeChange(note, kind, option) {
+        const target = await dbApi.get(option.id);
+        if (!target || target.doneAt) return false;
+        const t = withChange(target, kind, option, note);
+        syncPhoneReminder(t, { edited: true });
+        delete note.changeAsk;
+        note.mergedInto = t.id;
+        syncPhoneReminder(note, { edited: true });
+        await dbApi.put(t);
+        await dbApi.put(note);
+        await refreshMemoriesFromDb();
+        return true;
+      }
+
+      async function undoChange(targetId, noteId) {
+        const target = await dbApi.get(targetId);
+        if (target && target.movedFrom) {
+          const { back } = target.movedFrom;
+          noteId = target.movedFrom.noteId;
+          PLAN_FIELDS.forEach((f) => { if (back[f] === undefined) delete target[f]; else target[f] = back[f]; });
+          target.entities.times = back.times;
+          syncPhoneReminder(target, { edited: true });
+          await dbApi.put(target);
+        }
+        const note = noteId ? await dbApi.get(noteId) : null;
+        if (note) { // an ordinary note again
+          delete note.mergedInto;
+          delete note.changeAsk;
+          syncPhoneReminder(note);
+          await dbApi.put(note);
+        }
+        await refreshMemoriesFromDb();
+        showNotice('Put back as it was. What you said is a note of its own.', 4000);
+      }
+
+      function appOnScreen() {
+        const N = window.EchoVaultNative;
+        const v = N && N.appVisible ? N.appVisible() : null;
+        return typeof v === 'boolean' ? v : !document.hidden;
+      }
+
+      // Saves a note that has just got its text, and acts on a change of plan in it.
+      async function saveWrittenNote(mem, opts) {
+        const change = findChange(mem);
+        mem.changeSeen = true; // writing it out again doesn't move anything twice
+        if (!change) {
+          syncPhoneReminder(mem, opts);
+          await dbApi.put(mem);
+          return;
+        }
+        if (change.sure) {
+          if (await makeChange(mem, change.kind, change.options[0])) {
+            if (appOnScreen() && !state.isRecording && !state.startingRecording) openChangeResult(change.options[0].id);
+            return;
+          }
+        }
+        mem.changeAsk = { kind: change.kind, options: change.options };
+        syncPhoneReminder(mem); // until it's answered, a note like any other
+        await dbApi.put(mem);
+        await refreshMemoriesFromDb();
+        if (appOnScreen() && !state.isRecording && !state.startingRecording) openChangeQuestion(mem.id);
+        else {
+          pushChangeQuestions();
+          try { window.EchoVaultNative.notifyChangeQuestion(); } catch (_) {}
+        }
+      }
+
+      function changeOptions(note) {
+        return ((note.changeAsk && note.changeAsk.options) || []).map((o) => ({ ...o, target: state.memories.find((m) => m.id === o.id) }))
+          .filter((o) => o.target && !o.target.doneAt && noteEvent(o.target));
+      }
+      function changeQuestionText(note, options) {
+        if (note.changeAsk.kind === 'cancel') return 'Which one is cancelled?';
+        const o = options[0];
+        if (o.off) return 'Which one is postponed?';
+        const same = options.every((x) => x.at === o.at && x.allDay === o.allDay);
+        return `Which one moves to ${same ? planWhen(o) : clockLabel(o.at)}?`;
+      }
+
+      // For the Reminders window and the notification. fire: when the phone should ring, 0 for not.
+      let changeLastSent = '[]';
+      function pushChangeQuestions() {
+        const N = window.EchoVaultNative;
+        if (!N || !N.setChangeQuestions) return;
+        const list = [];
+        for (const note of state.memories) {
+          if (!note.changeAsk || note.doneAt) continue;
+          const options = changeOptions(note);
+          if (!options.length) continue;
+          list.push({
+            id: note.id, kind: note.changeAsk.kind, question: changeQuestionText(note, options), said: (note.transcript || '').slice(0, 200),
+            options: options.map((o) => {
+              const t = withChange(o.target, note.changeAsk.kind, o, note);
+              const want = t.doneAt || o.off ? null : reminderTimesFor({ ...t, reminderLeadMin: t.reminderLeadMin });
+              return {
+                id: o.id, title: (o.target.transcript || '').replace(/\s+/g, ' ').trim().slice(0, 140), when: planWhen(noteEvent(o.target)),
+                at: o.off ? 0 : o.at, allDay: o.allDay, fire: want ? want.fire : 0, to: o.off ? '' : planWhen(o), from: movedFromText(t), say: noteHint(t)
+              };
+            })
+          });
+        }
+        const json = JSON.stringify(list);
+        if (json === changeLastSent) return;
+        try { N.setChangeQuestions(json); changeLastSent = json; } catch (_) {}
+      }
+
+      // Answers tapped outside the app: { note id: target id or 'none' }.
+      async function applyChangeAnswers() {
+        const N = window.EchoVaultNative;
+        if (!N || !N.changeAnswers) return;
+        const answers = JSON.parse(N.changeAnswers() || '{}');
+        if (!Object.keys(answers).length) return;
+        for (const id of Object.keys(answers)) await answerChange(id, answers[id]);
+        N.ackChangeAnswers(JSON.stringify(answers));
+        await refreshMemoriesFromDb();
+      }
+      async function answerChange(noteId, pick) {
+        const note = await dbApi.get(noteId);
+        if (!note || !note.changeAsk) return false;
+        const option = note.changeAsk.options.find((o) => o.id === pick);
+        if (option && await makeChange(note, note.changeAsk.kind, option)) return true;
+        delete note.changeAsk;
+        syncPhoneReminder(note);
+        await dbApi.put(note);
+        return false;
+      }
+
+      function movedFromText(mem) {
+        const m = mem.movedFrom;
+        if (!m) return '';
+        if (m.kind === 'cancel') return 'cancelled';
+        return m.at ? `moved from ${planWhen(m).replace(', all day', '')}` : 'moved';
+      }
+      function changeSheet(html) {
+        const old = document.getElementById('changeSheet');
+        if (old) old.remove();
+        el.actionToast.classList.add('hidden');
+        const wrap = document.createElement('div');
+        wrap.id = 'changeSheet';
+        wrap.className = 'ev-modal fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
+        wrap.innerHTML = `<div class="w-full max-w-sm rounded-2xl bg-ev-surface border border-ev-border p-4 space-y-3 text-sm text-ev-text">${html}</div>`;
+        document.body.appendChild(wrap);
+        return wrap;
+      }
+      const oneLine = (t, n) => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return escapeHtml(x.length > n ? `${x.slice(0, n).trim()}…` : x); };
+
+      async function openChangeResult(targetId) {
+        const t = await dbApi.get(targetId);
+        if (!t || !t.movedFrom) return;
+        const ev = noteEvent(t);
+        const cancelled = t.movedFrom.kind === 'cancel';
+        const head = cancelled ? 'Cancelled' : ev ? `Moved to ${planWhen(ev)}` : 'Taken off its day. No time yet';
+        const ring = !cancelled && t.reminderFireAt > Date.now() ? `🔔 Reminder ${new Date(t.reminderFireAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`
+          : !cancelled && ev && leftToBrief(t) ? '🔔 In the morning brief' : '';
+        const btn = 'flex-1 py-2.5 rounded-full font-medium';
+        const wrap = changeSheet(`
+          <p class="font-semibold text-base">${escapeHtml(head)}</p>
+          <p>${oneLine(t.transcript, 140)}</p>
+          <p class="text-xs text-ev-muted">${t.movedFrom.at ? `Was ${escapeHtml(planWhen(t.movedFrom))}` : ''}</p>
+          ${ring ? `<p class="text-xs text-ev-green">${escapeHtml(ring)}</p>` : ''}
+          <div class="flex gap-2 pt-1">
+            <button type="button" data-undo class="${btn} bg-ev-bg border border-ev-border">Undo</button>
+            ${cancelled ? '' : `<button type="button" data-time class="${btn} bg-ev-bg border border-ev-border">${ev ? 'Change time' : 'Set a time'}</button>`}
+            <button type="button" data-ok class="${btn} bg-ev-cyan text-ev-onPrimary">OK</button>
+          </div>`);
+        wrap.addEventListener('click', (e) => {
+          if (e.target === wrap || e.target.closest('[data-ok]')) return wrap.remove();
+          if (e.target.closest('[data-undo]')) { wrap.remove(); undoChange(targetId); }
+          if (e.target.closest('[data-time]')) { wrap.remove(); openTimeEditor(targetId); }
+        });
+      }
+
+      async function openChangeQuestion(noteId) {
+        const note = await dbApi.get(noteId);
+        if (!note || !note.changeAsk) return;
+        const options = changeOptions(note);
+        if (!options.length) { await answerChange(noteId, 'none'); return refreshMemoriesFromDb(); }
+        const row = 'w-full text-left px-3 py-2.5 rounded-xl bg-ev-bg border border-ev-border';
+        const wrap = changeSheet(`
+          <p class="font-semibold text-base">${escapeHtml(changeQuestionText(note, options))}</p>
+          <p class="text-xs text-ev-muted">You said: ${oneLine(note.transcript, 140)}</p>
+          ${options.map((o) => `<button type="button" data-pick="${escapeHtml(o.id)}" class="${row}"><span class="block text-xs text-ev-muted">${escapeHtml(planWhen(noteEvent(o.target)))}</span>${oneLine(o.target.transcript, 110)}</button>`).join('')}
+          <button type="button" data-pick="none" class="${row}">None of these, keep it as a new note</button>`);
+        wrap.addEventListener('click', async (e) => {
+          if (e.target === wrap) return wrap.remove(); // it waits in Reminders
+          const b = e.target.closest('[data-pick]');
+          if (!b) return;
+          wrap.remove();
+          const done = await answerChange(noteId, b.dataset.pick);
+          await refreshMemoriesFromDb();
+          if (done) openChangeResult(b.dataset.pick);
+          else showNotice('Kept as a new note', 2500);
+        });
       }
 
       // ⚙ Settings › Morning brief. The phone keeps the settings, so it works with the app closed.
@@ -2127,7 +2494,8 @@
       function noteHint(mem) {
         const title = mem.eventTitle && (!mem.eventTitleOf || mem.eventTitleOf === mem.transcript) ? mem.eventTitle : '';
         const times = (mem.entities && mem.entities.times) || [];
-        return shortenToHint(title, times) || shortenToHint(mem.transcript, times);
+        const said = mem.movedFrom ? [...times, ...mem.movedFrom.back.times] : times; // "malam ni" isn't true any more
+        return shortenToHint(title, said) || shortenToHint(mem.transcript, said);
       }
 
       const HINT_OPENERS = /^(?:(?:(?:i|we) (?:think|guess)|(?:aku|saya) rasa|rasanya)\b\s*(?:that\b\s*)?|(?:ok(?:ay)?|so|well|um+|uh+|err?|hmm+|alright|hey|hi|hello|eh|ha|jadi|please|tolong|and|then|dan|lepas tu|also|maybe|mungkin|just)\b[\s,]*|(?:remind me|ingatkan (?:aku|saya|i))\b(?:\s+(?:to|about|that|untuk|yang|supaya)\b)?\s*|(?:don't|do not|dont) forget\b(?:\s+(?:to|about)\b)?\s*|jangan lupa\b(?:\s+(?:untuk|nak)\b)?\s*|(?:(?:i|we)(?:'ll|'ve)?|aku|saya|kita|kami)\s+(?:(?:need|have|want|got|wanna|gotta|must|should|will|am going|perlu|kena|nak|mahu|mesti|akan|ada)\b\s*(?:to\b)?\s*)+|(?:perlu|kena|nak|mesti|need to|have to)\b\s*)/i;
@@ -2166,6 +2534,7 @@
         applyingWidgetDone = true;
         try {
           await applyReviewAnswers();
+          await applyChangeAnswers();
           const ticks = JSON.parse(N.widgetDone() || '{}');
           const ids = Object.keys(ticks);
           if (!ids.length) return;
@@ -2923,10 +3292,9 @@
           syncState: 'local'
         };
 
-        if (tier !== 'queued') syncPhoneReminder(memory, { announce: true, fresh: true });
-
         // 1. Immediately commit to IndexedDB (non-blocking capture)
-        await dbApi.put(memory);
+        if (tier === 'queued') await dbApi.put(memory);
+        else await saveWrittenNote(memory, { announce: true, fresh: true });
         await refreshMemoriesFromDb();
 
         // 2. Only interrupt with the "Verify & Launch Action" toast when there is something to launch
@@ -2936,6 +3304,7 @@
           && ((entities.places || []).length > 0 || (entities.times || []).length > 0);
         // Already on the next note: save this one quietly instead of covering the live text.
         if (isAudioCapture && (state.isRecording || state.startingRecording)) { /* it's in Memories */ }
+        else if (memory.mergedInto || memory.changeAsk) { /* its own sheet is up */ }
         else if (hasAction) openActionToast(memory);
         else showSavedNotice(memory);
         if (tier === 'queued' && memory.audioBlob) scheduleAutoTranscribe(300, memory.id);
@@ -3053,6 +3422,8 @@
           wrap.remove();
           fresh.eventAt = at.getTime();
           fresh.timeEdited = true;
+          delete fresh.timeOff;
+          delete fresh.allDaySet;
           delete fresh.reminderOff;
           delete fresh.reminderRangLate;
           if (exact) fresh.reminderLeadMin = 0; // "in 5 minutes" rings at that moment
@@ -3157,6 +3528,8 @@
         if (editedTime && !mem.entities.times.includes(editedTime)) {
           mem.entities.times = [editedTime, ...mem.entities.times];
           delete mem.eventAt; // the typed time wins over Gemini's reading
+          delete mem.timeOff;
+          delete mem.allDaySet;
         }
         syncPhoneReminder(mem, { announce: true });
         await dbApi.put(mem);
@@ -3326,11 +3699,29 @@
           card.appendChild(body);
         }
 
+        if (memory.movedFrom) {
+          const said = document.createElement('p');
+          said.className = 'text-xs text-ev-muted';
+          said.textContent = `You said: ${memory.movedFrom.said}`;
+          card.appendChild(said);
+        }
+
         // Entity pills
         const tagsRow = document.createElement('div');
         tagsRow.className = 'flex flex-wrap gap-1.5';
         (ents.places || []).forEach((p) => tagsRow.appendChild(makeTagPill(`📍 ${p}`, 'bg-ev-cyan/15 text-ev-cyan', () => openRecallDrawer(p, `Place: ${p}`))));
-        (ents.times || []).forEach((t, i) => {
+        const moved = memory.movedFrom;
+        if (moved) {
+          tagsRow.appendChild(makeTagPill(`↪ ${moved.kind === 'cancel' ? 'Cancelled' : movedFromText(memory).replace(/^m/, 'M')} · Undo`, 'bg-ev-green/15 text-ev-green', () => openChangeResult(memory.id)));
+        }
+        if (memory.changeAsk) tagsRow.appendChild(makeTagPill('❓ Which plan is this about?', 'bg-ev-amber/15 text-ev-amber', () => openChangeQuestion(memory.id)));
+        if (memory.mergedInto) {
+          const about = state.memories.find((m) => m.id === memory.mergedInto);
+          tagsRow.appendChild(makeTagPill(`↪ Changed “${((about && about.transcript) || 'a deleted note').slice(0, 40).trim()}” · Undo`, 'bg-ev-green/15 text-ev-green',
+            () => (about && about.movedFrom && about.movedFrom.noteId === memory.id ? openChangeResult(about.id) : undoChange('', memory.id))));
+        }
+        if (memory.timeOff) tagsRow.appendChild(makeTagPill('⏰ No time yet · ✎ set a time', 'bg-ev-amber/15 text-ev-amber', () => openTimeEditor(memory.id)));
+        (memory.mergedInto || memory.timeOff ? [] : ents.times || []).forEach((t, i) => {
           if (i === 0) {
             // The note's event: show the day it was read as, and tap to set the right day and time.
             const ev = noteEvent(memory);
@@ -3366,7 +3757,7 @@
         const actions = document.createElement('div');
         actions.className = 'pt-2 border-t border-ev-border/70 flex flex-wrap items-center gap-2';
         const hasPlace = (ents.places || []).length > 0;
-        const hasTime = (ents.times || []).length > 0;
+        const hasTime = (ents.times || []).length > 0 && !memory.mergedInto && !memory.timeOff;
         const reminderSet = memory.reminderFireAt && memory.reminderFireAt > Date.now() && !memory.reminderOff;
         const phone = canSetPhoneReminders();
 
@@ -3518,6 +3909,7 @@
           } else if (
             m.transcriptionTier !== 'queued'
             && !m.keepOnly
+            && !m.mergedInto
             && (now.getTime() - (m.createdAt || 0)) <= ON_MIND_HOURS * 3600000
           ) {
             onMind.push({ memory: m, when: null });
@@ -4984,8 +5376,7 @@
           if (ev.place && !ents.places.some((p) => p.toLowerCase() === String(ev.place).toLowerCase())) ents.places.push(String(ev.place).trim());
         }
         mem.entities = ents;
-        syncPhoneReminder(mem, { announce: true, fresh: true });
-        await dbApi.put(mem);
+        await saveWrittenNote(mem, { announce: true, fresh: true });
       }
 
       function syncGeminiButton() {
@@ -5143,8 +5534,7 @@
             : '');
         delete mem.noSpeech;
         mem.entities = extractEntities(text);
-        syncPhoneReminder(mem, { announce: true, fresh: true });
-        await dbApi.put(mem);
+        await saveWrittenNote(mem, { announce: true, fresh: true });
       }
 
       const QUEUED_PLACEHOLDER = '[Audio queued for transcription]';
@@ -5442,7 +5832,8 @@
         let waiting = state.memories
           .filter((m) => isWaitingForWhisper(m) && m.audioBlob && (m.autoTries || 0) < maxTries)
           .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-          .slice(0, online ? 10 : 3);
+          .slice(0, online ? 10 : 3)
+          .reverse(); // oldest first: "postpone the meeting" needs the meeting's own note written out before it
         const justSaved = autoTranscribeFor;
         autoTranscribeFor = null;
         if (!waiting.length) return;
@@ -5455,7 +5846,7 @@
         // The note just recorded in Accurate mode: show its Saved card once it has text.
         if (justSaved && !state.isRecording && el.actionToast.classList.contains('hidden')) {
           const mem = await dbApi.get(justSaved);
-          if (mem && mem.transcriptionTier !== 'queued') {
+          if (mem && mem.transcriptionTier !== 'queued' && !mem.mergedInto && !mem.changeAsk) {
             const ents = mem.entities || {};
             if ((ents.places || []).length || (ents.times || []).length) openActionToast(mem);
             else showSavedNotice(mem);
@@ -5498,7 +5889,7 @@
             mem.transcript = clean;
             mem.transcriptionTier = 'upgraded';
             mem.entities = extractEntities(clean);
-            await dbApi.put(mem);
+            await saveWrittenNote(mem);
           }
         }
 
@@ -5628,6 +6019,7 @@
           if (r.eventTitle) mem.eventTitle = r.eventTitle;
           if (r.reminderOff) mem.reminderOff = true;
           if (r.keepOnly) mem.keepOnly = true;
+          ['allDaySet', 'timeOff', 'mergedInto', 'movedFrom', 'changeSeen'].forEach((f) => { if (r[f]) mem[f] = r[f]; });
           if (r.transcribedBy) mem.transcribedBy = r.transcribedBy;
           if (!queued) rereadEntities(mem); // old builds' tags (#mid #valley) get today's reading
           syncPhoneReminder(mem);
@@ -5663,6 +6055,11 @@
             eventTitle: m.eventTitle || null,
             reminderOff: m.reminderOff || false,
             keepOnly: m.keepOnly || false,
+            allDaySet: m.allDaySet,
+            timeOff: m.timeOff,
+            mergedInto: m.mergedInto,
+            movedFrom: m.movedFrom,
+            changeSeen: m.changeSeen,
             transcribedBy: m.transcribedBy || null,
             hasAudio: Boolean(m.audioBlob),
             audioMimeType: m.audioMimeType || null,
@@ -5906,7 +6303,7 @@
       // Android back button: close whatever is open; false means nothing was open.
       window.__evBack = () => {
         if (document.querySelector('.card-menu:not(.hidden)')) { closeCardMenus(); return true; }
-        const pop = ['navChooser', 'timeEditor', 'reminderMenu', 'reminderCheck', 'geminiSettings'].map((id) => document.getElementById(id)).find(Boolean);
+        const pop = ['changeSheet', 'navChooser', 'timeEditor', 'reminderMenu', 'reminderCheck', 'geminiSettings'].map((id) => document.getElementById(id)).find(Boolean);
         if (pop) { pop.remove(); return true; }
         const sheet = document.getElementById('settingsSheet');
         if (sheet && !sheet.classList.contains('hidden')) { sheet.classList.add('hidden'); return true; }

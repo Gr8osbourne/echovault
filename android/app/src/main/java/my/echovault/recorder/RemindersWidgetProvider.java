@@ -101,10 +101,14 @@ public class RemindersWidgetProvider extends AppWidgetProvider {
     }
 
     /** A note given a time while the page isn't running; the page's next list has it too. */
-    static synchronized void addNote(Context context, String id, long at, String title, String say) {
+    static void addNote(Context context, String id, long at, String title, String say) {
+        addNote(context, id, at, title, say, "", false);
+    }
+
+    static synchronized void addNote(Context context, String id, long at, String title, String say, String place, boolean allDay) {
         try {
             JSONArray keep = without(context, id);
-            keep.put(new JSONObject().put("id", id).put("at", at).put("title", title).put("place", "").put("say", say));
+            keep.put(new JSONObject().put("id", id).put("at", at).put("title", title).put("place", place).put("say", say).put("allDay", allDay));
             prefs(context).edit().putString(KEY_NOTES, keep.toString()).apply();
         } catch (JSONException e) {
             return;

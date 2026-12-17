@@ -1,6 +1,5 @@
 package my.echovault.recorder;
 
-import android.app.Activity;
 import android.app.DatePickerDialog;
 import android.app.NotificationManager;
 import android.app.TimePickerDialog;
@@ -8,12 +7,8 @@ import android.content.Intent;
 import android.graphics.Paint;
 import android.os.Bundle;
 import android.text.format.DateFormat;
-import android.util.DisplayMetrics;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.WindowManager;
-import android.view.animation.AccelerateInterpolator;
-import android.view.animation.DecelerateInterpolator;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -27,15 +22,9 @@ import java.util.List;
  * Reminders window's "No time yet"): for each note with no time, Done, Set a time or Just keep
  * it. An answered note stays with Undo until the list closes. No answer is fine too: it comes back later.
  */
-public class ReviewPopupActivity extends Activity {
+public class ReviewPopupActivity extends SlidePopupActivity {
     static final String EXTRA_ALL = "all";
-    /** The Reminders window's height: at least as tall, so it's fully covered. */
-    static final String EXTRA_HEIGHT = "height";
     private static final int MAX_ROWS = 100;
-    private static final int SLIDE_MS = 220;
-
-    private boolean overReminders = false;
-    private boolean leaving = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -45,46 +34,14 @@ public class ReviewPopupActivity extends Activity {
         ((TextView) findViewById(R.id.popup_title)).setText(R.string.review_title);
         findViewById(R.id.popup_close).setOnClickListener(v -> finish());
 
-        boolean all = overReminders = getIntent().getBooleanExtra(EXTRA_ALL, false);
+        boolean all = getIntent().getBooleanExtra(EXTRA_ALL, false);
         List<ReviewPick.Note> notes = all ? WeeklyReview.all(this) : WeeklyReview.current(this);
         ((TextView) findViewById(R.id.popup_date)).setText(notes.isEmpty() ? getString(R.string.review_none)
                 : all ? getString(R.string.review_all, notes.size()) : getString(R.string.review_ask));
         LinearLayout rows = findViewById(R.id.popup_rows);
         for (ReviewPick.Note n : notes.subList(0, Math.min(MAX_ROWS, notes.size()))) rows.addView(row(rows, n));
 
-        DisplayMetrics m = getResources().getDisplayMetrics();
-        int width = Math.min(Math.round(m.widthPixels * 0.92f), Math.round(420 * m.density));
-        int max = Math.round(m.heightPixels * 0.75f);
-        View content = ((ViewGroup) findViewById(android.R.id.content)).getChildAt(0);
-        content.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        int height = Math.max(Math.min(max, content.getMeasuredHeight()), Math.min(max, getIntent().getIntExtra(EXTRA_HEIGHT, 0)));
-        getWindow().setLayout(width, height);
-
-        if (overReminders) {
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND); // Reminders already dims the screen
-            if (savedInstanceState == null) {
-                View window = getWindow().getDecorView();
-                window.setTranslationY(height);
-                window.animate().translationY(0).setDuration(SLIDE_MS).setInterpolator(new DecelerateInterpolator());
-            }
-        }
-    }
-
-    /** Over Reminders, ✕, Back and a tap outside slide it down to show Reminders again. */
-    @Override
-    public void finish() {
-        if (!overReminders || leaving) {
-            super.finish();
-            return;
-        }
-        leaving = true;
-        View window = getWindow().getDecorView();
-        window.animate().translationY(window.getHeight()).setDuration(SLIDE_MS).setInterpolator(new AccelerateInterpolator())
-                .withEndAction(() -> {
-                    super.finish();
-                    overridePendingTransition(0, 0);
-                });
+        show(savedInstanceState);
     }
 
     @Override

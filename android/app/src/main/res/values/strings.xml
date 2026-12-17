@@ -34,4 +34,12 @@
     <string name="review_is_done">Done</string>
     <string name="review_is_kept">Kept as a note. It won\'t come up again.</string>
     <string name="review_passed">That time has already passed. Pick a later one.</string>
+    <string name="change_title">Changed plans</string>
+    <string name="change_waiting">%1$d to confirm</string>
+    <string name="change_said">You said: %1$s</string>
+    <string name="change_none">None of these, keep it as a new note</string>
+    <string name="change_kept">Kept as a new note</string>
+    <string name="change_moved">Moved to %1$s. Undo is on the note in EchoVault.</string>
+    <string name="change_cancelled">Cancelled. Undo is on the note in EchoVault.</string>
+    <string name="change_off">Moved to No time yet. Undo is on the note in EchoVault.</string>
 </resources>

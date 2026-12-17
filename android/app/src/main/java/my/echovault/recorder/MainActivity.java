@@ -197,9 +197,13 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("window.__evOpenFromWidget && window.__evOpenFromWidget()", null);
     }
 
+    /** On the screen now; the page can also be writing out a note in the background. */
+    static volatile boolean visible = false;
+
     @Override
     protected void onResume() {
         super.onResume();
+        visible = true;
         web.onResume();
         RecordWidgetProvider.updateAll(this);
         if (pageReady) {
@@ -210,6 +214,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        visible = false;
         web.onPause();
         super.onPause();
     }
