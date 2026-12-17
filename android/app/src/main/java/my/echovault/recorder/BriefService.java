@@ -3,13 +3,16 @@ package my.echovault.recorder;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -35,6 +38,22 @@ public class BriefService extends Service {
     private boolean review = false; // the weekly review, else the morning brief
     private int volumeBefore = -1; // -1: not raised
     private int volumeRaised = -1;
+    private int volumeTalking = -1; // what it should be while talking; anything else is a volume button
+    private boolean hushed = false;
+
+    /** A press of either volume button while it talks means "be quiet". */
+    private final BroadcastReceiver volumeButtons = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            AudioManager audio = getSystemService(AudioManager.class);
+            if (!reading || volumeTalking < 0 || audio == null) return;
+            if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) == volumeTalking) return; // our own change, or another sound's
+            hushed = true;
+            Reminders.log(BriefService.this, (review ? "weekly review" : "morning brief") + ": stopped with a volume button");
+            finish();
+        }
+    };
+    private boolean listeningForButtons = false;
 
     static Intent intent(Context context, String action) {
         return new Intent(context, BriefService.class).setAction(action);
@@ -102,11 +121,23 @@ public class BriefService extends Service {
             finish();
             return;
         }
+        int before = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
         raiseVolume(audio);
+        listenForButtons(audio, before);
         String text = review ? WeeklyReview.spoken(this, malay)
                 : BriefText.spoken(MorningBrief.today(this), System.currentTimeMillis(), malay, ZoneId.systemDefault());
         tts.playSilentUtterance(1200, TextToSpeech.QUEUE_FLUSH, "pause"); // let the notification sound finish
         if (tts.speak(text, TextToSpeech.QUEUE_ADD, null, "brief") != TextToSpeech.SUCCESS) finish();
+    }
+
+    private void listenForButtons(AudioManager audio, int before) {
+        if (audio.isVolumeFixed()) return;
+        if (volumeBefore < 0) volumeBefore = before; // not raised: a button press still goes back to this
+        volumeTalking = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+        IntentFilter changed = new IntentFilter("android.media.VOLUME_CHANGED_ACTION"); // only the phone sends it
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(volumeButtons, changed, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(volumeButtons, changed);
+        listeningForButtons = true;
     }
 
     /** Loud enough to hear across a room, but never into someone's ears. */
@@ -125,16 +156,18 @@ public class BriefService extends Service {
         }
     }
 
-    /** Back to how it was, unless the person changed it while it was talking. */
+    /** Back to how it was before it talked, also after a volume button stopped it. */
     private void restoreVolume(AudioManager audio) {
         if (volumeBefore < 0) return;
         try {
-            if (audio != null && audio.getStreamVolume(AudioManager.STREAM_MUSIC) == volumeRaised) {
+            if (audio != null && (hushed || audio.getStreamVolume(AudioManager.STREAM_MUSIC) == volumeRaised)) {
                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, volumeBefore, 0);
             }
         } catch (SecurityException ignored) {
         }
         volumeBefore = -1;
+        volumeTalking = -1;
+        hushed = false;
     }
 
     private static boolean headphonesOn(AudioManager audio) {
@@ -161,6 +194,10 @@ public class BriefService extends Service {
     /** Stops reading; the notification stays, now without Stop. */
     private void finish() {
         main.removeCallbacksAndMessages(null);
+        if (listeningForButtons) {
+            listeningForButtons = false;
+            unregisterReceiver(volumeButtons);
+        }
         if (tts != null) {
             tts.stop();
             tts.shutdown();

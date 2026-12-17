@@ -29,7 +29,7 @@ One app that is EchoVault itself, plus a home-screen widget that records a note 
   more. Hints are Gemini's event title when the note has one, else made on the phone (`noteHint`). Stop button. No Malay voice: Indonesian, else English. On silent, vibrate, Do Not
   Disturb (unless the Morning brief category overrides it, v0.23), in a call or while recording, only the notification shows (with Read aloud). With nothing today it doesn't speak.
   Free and offline. While it talks the media volume goes up to at least 70% (v0.23, changeable), then back; not with
-  headphones or Bluetooth.
+  headphones or Bluetooth. A press of a volume button stops it talking (v0.29).
 - **The weekly review** (v0.27, `WeeklyReview` + `ReviewPopupActivity` + `ReviewPick`, off until turned on in ⚙ Settings ›
   Weekly review, Sunday 9 PM at first): brings back up to three notes with no time, the longest waiting first, by
   notification and voice (the morning brief's voice settings and notification category). Its floating list asks Done, Set a
