@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Reminders icon: same size and shape as the Record widget, in blue, with today's count on its corner. -->
+<!-- Reminders icon: same size and shape as the Record widget, in blue, with today's count over its corner.
+     No padding on the tile: it cut off the part of the count that hangs over the square (v0.26). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_idle"
-    android:padding="4dp">
+    android:background="@drawable/widget_bg_idle">
 
     <FrameLayout
-        android:layout_width="62dp"
-        android:layout_height="62dp"
+        android:layout_width="60dp"
+        android:layout_height="60dp"
         android:layout_gravity="center">
 
         <ImageView
