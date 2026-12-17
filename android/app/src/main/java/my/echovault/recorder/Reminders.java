@@ -271,6 +271,10 @@ public class Reminders extends BroadcastReceiver {
             log(context, "phone restarted, app updated or alarm permission changed: setting reminders again");
             rescheduleAll(context);
             MorningBrief.schedule(context);
+            if (LocalFiles.inboxWaiting(context)) {
+                WriteOutJob.reset(context);
+                WriteOutJob.schedule(context);
+            }
             // An app update also brings a new widget look: redraw widgets already on the home screen.
             try { RecordWidgetProvider.updateAll(context); } catch (Exception ignored) {}
             try { RemindersWidgetProvider.updateAll(context); } catch (Exception ignored) {}

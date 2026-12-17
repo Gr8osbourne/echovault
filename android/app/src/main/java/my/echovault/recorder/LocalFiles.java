@@ -28,6 +28,12 @@ final class LocalFiles {
         return dir;
     }
 
+    /** Recordings the page hasn't taken in yet. */
+    static boolean inboxWaiting(Context context) {
+        File[] files = inboxDir(context).listFiles((d, name) -> name.endsWith(".m4a") && !name.startsWith("."));
+        return files != null && files.length > 0;
+    }
+
     static boolean safeName(String name) {
         return name != null && !name.isEmpty() && !name.contains("/") && !name.contains("\\") && !name.startsWith(".");
     }

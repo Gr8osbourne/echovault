@@ -2280,8 +2280,30 @@
         return typeof v === 'boolean' ? v : !document.hidden;
       }
 
+      // A note from the Record icon, written out with the app away: its notification says what came of it.
+      async function tellWritten(mem) {
+        const N = window.EchoVaultNative;
+        if (!N || !N.noteWritten || !mem.importedFrom || appOnScreen()) return;
+        const time = (t) => new Date(t).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+        const about = mem.mergedInto ? await dbApi.get(mem.mergedInto) : null;
+        const ev = noteEvent(about || mem);
+        const bell = (about || mem).reminderFireAt;
+        const outcome = mem.noSpeech ? 'No speech found in the recording'
+          : about && about.doneAt ? 'Cancelled in your reminders'
+          : about ? (ev ? `Moved to ${planWhen(ev)}` : 'Moved to No time yet')
+          : mem.changeAsk ? 'Note saved. Which plan is it about?'
+          : bell > Date.now() ? `Reminder set: ${time(bell)}`
+          : ev && leftToBrief(mem) && ev.at >= startOfDay(new Date()) ? `${planWhen(ev)}, in your morning brief`
+          : ev ? `Note saved: ${planWhen(ev)}` : 'Note saved, with no time in it';
+        try { N.noteWritten(mem.noSpeech ? 'Tap to open EchoVault and play it' : (mem.transcript || '').slice(0, 300), outcome); } catch (_) {}
+      }
+
       // Saves a note that has just got its text, and acts on a change of plan in it.
       async function saveWrittenNote(mem, opts) {
+        await saveAndAct(mem, opts);
+        await tellWritten(mem);
+      }
+      async function saveAndAct(mem, opts) {
         const change = findChange(mem);
         mem.changeSeen = true; // writing it out again doesn't move anything twice
         if (!change) {
@@ -5537,6 +5559,7 @@
         await saveWrittenNote(mem, { announce: true, fresh: true });
       }
 
+      const IN_BACKGROUND = /[?&]bg=1\b/.test(location.search);
       const QUEUED_PLACEHOLDER = '[Audio queued for transcription]';
       const NO_SPEECH_PLACEHOLDER = '[No speech found in this recording]';
 
@@ -5548,6 +5571,7 @@
         mem.noSpeech = true;
         if (mem.transcript === QUEUED_PLACEHOLDER) mem.transcript = NO_SPEECH_PLACEHOLDER;
         await dbApi.put(mem);
+        await tellWritten(mem);
       }
 
       function isWaitingForWhisper(m) {
@@ -5675,6 +5699,7 @@
         if (state.whisperBusy) return showNotice('Whisper is already working…');
         const withAudio = memories.filter((m) => m.audioBlob);
         if (!withAudio.length) return showNotice('No recorded audio to transcribe.');
+        if (IN_BACKGROUND && !geminiUsable()) return; // the phone's own model is too heavy for that
         if (isOfflineNow() && !phoneModelReadyOffline()) {
           // Nothing can write these out right now: leave them waiting, with no pop-up.
           updateQueuedCountBadge();
@@ -5720,6 +5745,7 @@
                 try { await dbApi.put(mem); } catch (_) {}
               }
             }
+            if (IN_BACKGROUND) { done++; continue; } // it waits for the next try, or for the app
             setWhisperButtonLabel(`Whisper ${done + 1}/${withAudio.length}`);
             showNotice(geminiFailNote
               ? `Gemini didn't work (${geminiFailNote}). Transcribing ${done + 1} of ${withAudio.length} on this phone instead…`
@@ -6263,6 +6289,27 @@
        * The EchoVault Recorder widget saves each note in the app's private inbox. Whenever the
        * app comes to the front, the inbox is read, each file becomes a queued note, the file is
        * removed only after it is safely in IndexedDB, and Whisper starts on the new notes. */
+      // EchoVault closed and the Record icon used: the phone runs this page with nothing on screen
+      // (BackgroundWork.java), asks __evWork every second, and ends it at 'done', 'left' (worth
+      // another try) or 'app' (needs the app: no Gemini key, or tried often enough).
+      let startedUp = false;
+      let backgroundRound = IN_BACKGROUND;
+      window.__evWork = () => {
+        if (!startedUp || nativeInboxBusy || nativeInboxAgain || state.whisperBusy || backgroundRound) return 'busy';
+        let files = [];
+        try { files = JSON.parse(window.EchoVaultNative.inboxList() || '[]'); } catch (_) {}
+        const waiting = state.memories.filter((m) => isWaitingForWhisper(m) && m.audioBlob);
+        if (!files.length && !waiting.length) return 'done';
+        return files.length || (geminiKey() && geminiOn() && waiting.some((m) => (m.autoTries || 0) < 4)) ? 'left' : 'app';
+      };
+      async function workInBackground() {
+        try {
+          while (state.whisperBusy || nativeInboxBusy) await new Promise((r) => setTimeout(r, 300));
+          if (geminiUsable()) await autoTranscribeWaiting(); // older ones, and one more try for a failed one
+        } finally {
+          backgroundRound = false;
+        }
+      }
       let nativeInboxBusy = false;
       let nativeInboxAgain = false;
       async function pullNativeInbox() {
@@ -6299,6 +6346,7 @@
         }
       }
       window.__evPullInbox = pullNativeInbox;
+      window.__evWriteWaiting = () => { if (startedUp && !IN_BACKGROUND) scheduleAutoTranscribe(100); };
 
       // Android back button: close whatever is open; false means nothing was open.
       window.__evBack = () => {
@@ -6834,6 +6882,8 @@
           await refreshEntitiesOnce();
           await syncAllDayReminders();
           scheduleMidnightRollover();
+          startedUp = true;
+          if (IN_BACKGROUND) return workInBackground();
           scheduleAutoTranscribe(4000);
           window.addEventListener('online', () => scheduleAutoTranscribe(2500));
           window.addEventListener('online', syncGeminiButton);

@@ -75,3 +75,11 @@ time from the note's ⏰ chip and it becomes an ordinary reminder.
 once, with Undo on the note. When more than one fits equally, EchoVault asks: in the app right away, otherwise
 with a silent notification and "1 to confirm" on top of the Reminders window. With no new time said, the plan
 goes to No time yet. Nothing is ever deleted: what you said stays in Timeline.
+
+## The Record icon with EchoVault closed
+
+When a recording ends, the note is written out with Gemini and its reminder is set straight away, with nothing on
+screen: the recorder runs the app's own page in the background (`BackgroundWork`), then stops. The "Note saved"
+notification then says what came of it ("Reminder set: Fri, 18 Dec, 9:00"). With no internet, Android starts it
+again once there is (`WriteOutJob`). Without a Gemini key, notes wait for the app, as the phone's own model is too
+heavy to run that way.

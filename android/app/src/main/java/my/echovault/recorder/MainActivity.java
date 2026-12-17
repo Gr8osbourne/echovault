@@ -69,6 +69,13 @@ public class MainActivity extends Activity {
     private static final String PREFS = "echovault_app";
     private static final String KEY_WIDGET_OFFERED = "widgetOffered";
 
+    /** The app's window, also while it's in the background; null when it's closed. */
+    private static MainActivity current;
+
+    static WebView page() {
+        return current == null ? null : current.web;
+    }
+
     private WebView web;
     private NativeBridge bridge;
     private PermissionRequest pendingWebPermission;
@@ -79,6 +86,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        current = this;
+        BackgroundWork.handOver();
         RecorderService.createChannels(this);
         Reminders.createChannel(this);
         MorningBrief.schedule(this);
@@ -97,19 +106,11 @@ public class MainActivity extends Activity {
         applyInsets(root);
         setContentView(root);
 
-        WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setDatabaseEnabled(true);
-        s.setMediaPlaybackRequiresUserGesture(false);
-        s.setAllowFileAccess(false);
-        s.setAllowContentAccess(false);
-        s.setJavaScriptCanOpenWindowsAutomatically(false);
-        s.setSupportMultipleWindows(false);
+        settings(web);
 
         NetCache.cleanPartials(this);
         watchNetwork();
-        bridge = new NativeBridge(this, web);
+        bridge = new NativeBridge(this, this, web);
         web.addJavascriptInterface(bridge, "EchoVaultNative");
 
         web.setWebViewClient(new WebViewClient() {
@@ -158,8 +159,6 @@ public class MainActivity extends Activity {
             }
         });
 
-        RecorderService.setOnSavedListener(() -> runOnUiThread(this::pullInbox));
-
         // Not when Android brings the screen back by itself or from Recents: that repeats an old tap.
         if (savedInstanceState == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
             noteWidgetOpen(getIntent());
@@ -173,6 +172,19 @@ public class MainActivity extends Activity {
     }
 
     // ---- Opened from the Reminders widget ----
+
+    @SuppressLint("SetJavaScriptEnabled")
+    static void settings(WebView web) {
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setJavaScriptCanOpenWindowsAutomatically(false);
+        s.setSupportMultipleWindows(false);
+    }
 
     private String widgetOpen = "";
 
@@ -227,7 +239,7 @@ public class MainActivity extends Activity {
             } catch (RuntimeException ignored) {}
             netCallback = null;
         }
-        RecorderService.setOnSavedListener(null);
+        if (current == this) current = null;
         if (bridge != null) bridge.shutdown();
         if (web != null) web.destroy();
         super.onDestroy();
@@ -329,7 +341,7 @@ public class MainActivity extends Activity {
         prefs.edit().putBoolean(KEY_WIDGET_OFFERED, true).apply();
         new AlertDialog.Builder(this)
                 .setTitle("Add the Record widget?")
-                .setMessage("Tap it on your home screen to record a note without opening EchoVault. Tap again to stop. The note shows up here next time you open the app.")
+                .setMessage("Tap it on your home screen to record a note without opening EchoVault. Tap again to stop. It's written out and its reminder set even when EchoVault is closed.")
                 .setPositiveButton("Add widget", (d, w) -> pinWidget())
                 .setNegativeButton("Not now", null)
                 .show();

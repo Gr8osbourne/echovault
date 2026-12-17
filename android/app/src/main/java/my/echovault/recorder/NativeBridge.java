@@ -1,6 +1,7 @@
 package my.echovault.recorder;
 
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -34,7 +35,8 @@ import java.util.TimeZone;
 
 /** The window.EchoVaultNative object the web app talks to. */
 final class NativeBridge {
-    private final MainActivity activity;
+    private final Context context;
+    private final MainActivity window; // null when the page runs with nothing on screen (BackgroundWork)
     private final WebView web;
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -48,8 +50,9 @@ final class NativeBridge {
     private boolean ttsReady = false;
     private Runnable pendingSpeak;
 
-    NativeBridge(MainActivity activity, WebView web) {
-        this.activity = activity;
+    NativeBridge(Context context, MainActivity window, WebView web) {
+        this.context = context;
+        this.window = window;
         this.web = web;
     }
 
@@ -77,7 +80,7 @@ final class NativeBridge {
     public boolean isOnline() {
         try {
             android.net.ConnectivityManager cm =
-                    (android.net.ConnectivityManager) activity.getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+                    (android.net.ConnectivityManager) context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
             if (cm == null) return true;
             android.net.Network n = cm.getActiveNetwork();
             if (n == null) return false;
@@ -88,16 +91,22 @@ final class NativeBridge {
         }
     }
 
+    /** A widget note was written out while EchoVault wasn't on the screen: its notification says what came of it. */
+    @JavascriptInterface
+    public void noteWritten(String text, String outcome) {
+        RecorderService.showWritten(context.getApplicationContext(), text, outcome);
+    }
+
     /** True if this exact file (library, model file) is saved on the phone for offline use. */
     @JavascriptInterface
     public boolean netCacheHas(String url) {
-        return url != null && NetCache.has(activity, url);
+        return url != null && NetCache.has(context, url);
     }
 
     /** Megabytes of library and model files saved on the phone. */
     @JavascriptInterface
     public int netCacheMB() {
-        return (int) Math.round(NetCache.totalBytes(activity) / 1048576.0);
+        return (int) Math.round(NetCache.totalBytes(context) / 1048576.0);
     }
 
     // ------------------------------------------------------------------ speech
@@ -143,7 +152,7 @@ final class NativeBridge {
     }
 
     private void startListening(int id, String lang) {
-        if (!SpeechRecognizer.isRecognitionAvailable(activity)) {
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             speechError(id, "service-not-allowed");
             return;
         }
@@ -153,7 +162,7 @@ final class NativeBridge {
             endSpeech(old);
         }
         if (recognizer == null) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(activity);
+            recognizer = SpeechRecognizer.createSpeechRecognizer(context);
             recognizer.setRecognitionListener(new Listener());
         }
         speechId = id;
@@ -162,7 +171,7 @@ final class NativeBridge {
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, activity.getPackageName())
+                .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.getPackageName())
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L);
         if (lang != null && !lang.isEmpty()) {
@@ -246,11 +255,11 @@ final class NativeBridge {
             };
             if (tts == null) {
                 pendingSpeak = speak;
-                tts = new TextToSpeech(activity, status -> main.post(() -> {
+                tts = new TextToSpeech(context, status -> main.post(() -> {
                     ttsReady = status == TextToSpeech.SUCCESS;
                     if (!ttsReady) {
                         js("window.__evTtsEvent && window.__evTtsEvent('error')");
-                        Toast.makeText(activity, "Read aloud isn't available on this phone.", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(context, "Read aloud isn't available on this phone.", Toast.LENGTH_SHORT).show();
                         return;
                     }
                     tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -284,95 +293,95 @@ final class NativeBridge {
 
     @JavascriptInterface
     public void openExternal(String url) {
-        main.post(() -> activity.openExternal(url));
+        if (window != null) main.post(() -> window.openExternal(url));
     }
 
     @JavascriptInterface
     public void pinWidget() {
-        main.post(activity::pinWidget);
+        if (window != null) main.post(window::pinWidget);
     }
 
     /** Asks the launcher to add the Reminders widget. */
     @JavascriptInterface
     public void pinRemindersWidget() {
-        main.post(activity::pinRemindersWidget);
+        if (window != null) main.post(window::pinRemindersWidget);
     }
 
     /** Notes with a time, for the Reminders widget: [{id, at, title, place}]. */
     @JavascriptInterface
     public void setWidgetNotes(String json) {
-        RemindersWidgetProvider.save(activity.getApplicationContext(), json);
+        RemindersWidgetProvider.save(context.getApplicationContext(), json);
     }
 
     /** The morning brief's settings: {on, minute (of the day), speak, lang: "ms" or "en", volume (least percent, 0 = as it is)}. */
     @JavascriptInterface
     public String briefSettings() {
-        return MorningBrief.settings(activity).toString();
+        return MorningBrief.settings(context).toString();
     }
 
     @JavascriptInterface
     public void setBrief(boolean on, int minute, boolean speak, String lang, int volume) {
-        MorningBrief.save(activity.getApplicationContext(), on, minute, speak, lang, volume);
+        MorningBrief.save(context.getApplicationContext(), on, minute, speak, lang, volume);
     }
 
     /** The weekly review's settings: {on, day (1 = Monday to 7 = Sunday), minute}. */
     @JavascriptInterface
     public String reviewSettings() {
-        return WeeklyReview.settings(activity).toString();
+        return WeeklyReview.settings(context).toString();
     }
 
     @JavascriptInterface
     public void setReview(boolean on, int day, int minute) {
-        WeeklyReview.save(activity.getApplicationContext(), on, day, minute);
+        WeeklyReview.save(context.getApplicationContext(), on, day, minute);
     }
 
     /** Shows and reads the weekly review now; false when no note is without a time. */
     @JavascriptInterface
     public boolean tryReview() {
-        if (!WeeklyReview.tryNow(activity.getApplicationContext())) return false;
+        if (!WeeklyReview.tryNow(context.getApplicationContext())) return false;
         // Open the floating list too: a notification alone is easy to miss while in the app.
-        main.post(() -> activity.startActivity(new Intent(activity, ReviewPopupActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+        main.post(() -> context.startActivity(new Intent(context, ReviewPopupActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
         return true;
     }
 
     /** Notes with no time, for the weekly review: {lead, notes: [{id, created, title, say}]}. */
     @JavascriptInterface
     public void setReviewNotes(String json) {
-        WeeklyReview.saveNotes(activity.getApplicationContext(), json);
+        WeeklyReview.saveNotes(context.getApplicationContext(), json);
     }
 
     /** Answers given in the review's floating list: {id: {keep: true} or {at: when}}. */
     @JavascriptInterface
     public String reviewAnswers() {
-        return WeeklyReview.answers(activity).toString();
+        return WeeklyReview.answers(context).toString();
     }
 
     @JavascriptInterface
     public void ackReviewAnswers(String json) {
-        WeeklyReview.ack(activity.getApplicationContext(), json);
+        WeeklyReview.ack(context.getApplicationContext(), json);
     }
 
     /** Changed plans where more than one note fits (see ChangeQuestions). */
     @JavascriptInterface
     public void setChangeQuestions(String json) {
-        ChangeQuestions.save(activity.getApplicationContext(), json);
+        ChangeQuestions.save(context.getApplicationContext(), json);
     }
 
     /** A question came up while EchoVault isn't on the screen: a silent notification. */
     @JavascriptInterface
     public void notifyChangeQuestion() {
-        ChangeQuestions.ask(activity.getApplicationContext());
+        ChangeQuestions.ask(context.getApplicationContext());
     }
 
     /** Answers given outside the app: {note id: the plan's id, or "none"}. */
     @JavascriptInterface
     public String changeAnswers() {
-        return ChangeQuestions.answers(activity).toString();
+        return ChangeQuestions.answers(context).toString();
     }
 
     @JavascriptInterface
     public void ackChangeAnswers(String json) {
-        ChangeQuestions.ack(activity.getApplicationContext(), json);
+        ChangeQuestions.ack(context.getApplicationContext(), json);
     }
 
     @JavascriptInterface
@@ -385,9 +394,9 @@ final class NativeBridge {
     public void tryBrief() {
         main.post(() -> {
             try {
-                activity.startForegroundService(BriefService.intent(activity, BriefService.ACTION_READ));
+                context.startForegroundService(BriefService.intent(context, BriefService.ACTION_READ));
             } catch (RuntimeException e) {
-                Toast.makeText(activity, "Couldn't read it aloud just now.", Toast.LENGTH_LONG).show();
+                Toast.makeText(context, "Couldn't read it aloud just now.", Toast.LENGTH_LONG).show();
             }
         });
     }
@@ -395,19 +404,19 @@ final class NativeBridge {
     /** Notes ticked in the floating Reminders list and not marked done yet: {id: when}. */
     @JavascriptInterface
     public String widgetDone() {
-        return RemindersWidgetProvider.doneTicks(activity).toString();
+        return RemindersWidgetProvider.doneTicks(context).toString();
     }
 
     /** The page has saved these ticks ({id: when}). */
     @JavascriptInterface
     public void ackWidgetDone(String json) {
-        RemindersWidgetProvider.ackDone(activity.getApplicationContext(), json);
+        RemindersWidgetProvider.ackDone(context.getApplicationContext(), json);
     }
 
     /** What a tap on the Reminders widget asked to open ("agenda" or a note id), once; "" if nothing. */
     @JavascriptInterface
     public String takeWidgetOpen() {
-        return activity.takeWidgetOpen();
+        return window == null ? "" : window.takeWidgetOpen();
     }
 
     /** A file the web app "downloads": an .ics opens Calendar's add-event screen; anything else goes to Downloads. */
@@ -453,9 +462,9 @@ final class NativeBridge {
         if (end != null) i.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end.longValue());
         if (rrule != null) i.putExtra(CalendarContract.Events.RRULE, rrule);
         try {
-            activity.startActivity(i);
+            context.startActivity(i);
         } catch (RuntimeException e) {
-            Toast.makeText(activity, "No calendar app found.", Toast.LENGTH_LONG).show();
+            Toast.makeText(context, "No calendar app found.", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -485,15 +494,15 @@ final class NativeBridge {
             v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
             v.put(MediaStore.MediaColumns.MIME_TYPE, mime == null || mime.isEmpty() ? "application/octet-stream" : mime.split(";")[0]);
             v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/EchoVault");
-            Uri uri = activity.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            Uri uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
             if (uri == null) throw new IllegalStateException("no file");
-            try (OutputStream out = activity.getContentResolver().openOutputStream(uri)) {
+            try (OutputStream out = context.getContentResolver().openOutputStream(uri)) {
                 if (out == null) throw new IllegalStateException("can't write");
                 out.write(text.getBytes(StandardCharsets.UTF_8));
             }
-            Toast.makeText(activity, "Saved to Download/EchoVault/" + name, Toast.LENGTH_LONG).show();
+            Toast.makeText(context, "Saved to Download/EchoVault/" + name, Toast.LENGTH_LONG).show();
         } catch (Exception e) {
-            Toast.makeText(activity, "Couldn't save " + name + ": " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(context, "Couldn't save " + name + ": " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -501,7 +510,7 @@ final class NativeBridge {
     @JavascriptInterface
     public String appVersion() {
         try {
-            return activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName;
+            return context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
         } catch (Exception e) {
             return "";
         }
@@ -512,44 +521,44 @@ final class NativeBridge {
     @JavascriptInterface
     public void scheduleReminder(String id, double fireAt, String title, String body) {
         if (id == null || id.isEmpty()) return;
-        Reminders.schedule(activity, id, (long) fireAt, title == null ? "" : title, body == null ? "" : body);
+        Reminders.schedule(context, id, (long) fireAt, title == null ? "" : title, body == null ? "" : body);
     }
 
     @JavascriptInterface
     public void cancelReminder(String id) {
         if (id == null || id.isEmpty()) return;
-        Reminders.cancel(activity, id);
+        Reminders.cancel(context, id);
     }
 
     /** The phone's Material You colours and whether dark theme is on (JSON). */
     @JavascriptInterface
     public String themeColors() {
-        return ThemeColors.get(activity).toString();
+        return ThemeColors.get(context).toString();
     }
 
     /** Colours the strips behind the status and navigation bars to match the page. */
     @JavascriptInterface
     public void setSystemBars(String color, boolean lightBars) {
-        main.post(() -> activity.setSystemBars(color, lightBars));
+        if (window != null) main.post(() -> window.setSystemBars(color, lightBars));
     }
 
     /** Whether reminders can ring: exact alarms, notifications, the Reminders category, battery. */
     @JavascriptInterface
     public String reminderStatus() {
-        return Reminders.status(activity).toString();
+        return Reminders.status(context).toString();
     }
 
     /** "alarms", "notifications", "channel" or "app": opens that settings page. */
     @JavascriptInterface
     public void openReminderSettings(String what) {
-        main.post(() -> Reminders.openSettings(activity, what == null ? "app" : what));
+        if (window != null) main.post(() -> Reminders.openSettings(window, what == null ? "app" : what));
     }
 
     /** A test notification after the given number of seconds, to check reminders ring. */
     @JavascriptInterface
     public void testReminder(int seconds) {
         long at = System.currentTimeMillis() + Math.max(5, seconds) * 1000L;
-        Reminders.schedule(activity, Reminders.TEST_ID, at, "EchoVault test reminder",
+        Reminders.schedule(context, Reminders.TEST_ID, at, "EchoVault test reminder",
                 "If you can see this, reminders work on this phone.");
     }
 
@@ -558,7 +567,7 @@ final class NativeBridge {
     @JavascriptInterface
     public String inboxList() {
         JSONArray arr = new JSONArray();
-        File[] files = LocalFiles.inboxDir(activity).listFiles();
+        File[] files = LocalFiles.inboxDir(context).listFiles();
         if (files == null) return "[]";
         Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
         for (File f : files) {
@@ -574,7 +583,7 @@ final class NativeBridge {
     @JavascriptInterface
     public void inboxDone(String name) {
         if (!LocalFiles.safeName(name)) return;
-        File f = new File(LocalFiles.inboxDir(activity), name);
+        File f = new File(LocalFiles.inboxDir(context), name);
         //noinspection ResultOfMethodCallIgnored
         f.delete();
     }

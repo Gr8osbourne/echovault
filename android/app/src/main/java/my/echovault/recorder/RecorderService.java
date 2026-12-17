@@ -12,9 +12,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.media.MediaRecorder;
 import android.os.Build;
-import android.os.Handler;
 import android.os.IBinder;
-import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.widget.Toast;
@@ -46,17 +44,10 @@ public class RecorderService extends Service {
     /** SystemClock.elapsedRealtime() when the current recording started (for the widget timer). */
     private static volatile long sStartedElapsed = 0L;
 
-    private static Runnable sOnSaved;
-
     private MediaRecorder recorder;
     private File partialFile;
     private File outputFile;
     private long startedWall;
-
-    /** The open EchoVault screen listens so a new note shows up straight away. */
-    public static void setOnSavedListener(Runnable r) {
-        sOnSaved = r;
-    }
 
     public static boolean isRecording() {
         return sRecording;
@@ -92,7 +83,7 @@ public class RecorderService extends Service {
         } else {
             // ACTION_STOP, or a restart with no intent: save whatever is running and stop.
             if (sRecording) {
-                stopRecordingAndSave();
+                if (stopRecordingAndSave()) writeOut();
             }
             finish();
         }
@@ -103,14 +94,64 @@ public class RecorderService extends Service {
     @Override
     public void onDestroy() {
         if (sRecording) {
-            stopRecordingAndSave();
+            if (stopRecordingAndSave()) WriteOutJob.schedule(this);
         }
         sRecording = false;
         RecordWidgetProvider.updateAll(this);
         super.onDestroy();
     }
 
+    /** Writing out notes with BackgroundWork; the service stays until that's done. */
+    private boolean writing = false;
+
+    private void writeOut() {
+        WriteOutJob.reset(this);
+        if (!WriteOutJob.online(this) && MainActivity.page() == null) {
+            afterWork(getApplicationContext(), BackgroundWork.LEFT);
+            return;
+        }
+        if (writing) {
+            BackgroundWork.run(this, how -> { }); // one more; the first call's answer ends the service
+            return;
+        }
+        writing = true;
+        BackgroundWork.run(this, how -> {
+            writing = false;
+            afterWork(getApplicationContext(), how);
+            finish();
+        });
+        if (!writing) return;
+        Notification n = new Notification.Builder(this, CHANNEL_RECORDING)
+                .setSmallIcon(R.drawable.ic_notify_mic)
+                .setContentTitle("Writing out your note")
+                .setOngoing(true)
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .build();
+        try { // no longer the microphone
+            startForeground(NOTIFY_RECORDING, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "still listed as a microphone service while writing out", e);
+        }
+    }
+
+    /** Android 15 ends this kind of service after some hours a day; what's left waits for the job. */
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        writing = false;
+        finish();
+    }
+
+    /** What's still waiting is tried again by itself, and the saved note's notification says so. */
+    static void afterWork(Context context, String how) {
+        if (BackgroundWork.DONE.equals(how)) return;
+        boolean again = BackgroundWork.LEFT.equals(how) && WriteOutJob.schedule(context);
+        showSaved(context, "Note saved to EchoVault", !again ? "Open EchoVault to write it out"
+                : WriteOutJob.online(context) ? "Not written out yet. It will be tried again soon."
+                : "You're offline. It's written out once you're back online.", true);
+    }
+
     private void finish() {
+        if (sRecording || writing) return;
         try {
             stopForeground(STOP_FOREGROUND_REMOVE);
         } catch (RuntimeException ignored) {
@@ -183,7 +224,9 @@ public class RecorderService extends Service {
         recorder.start();
     }
 
-    private void stopRecordingAndSave() {
+    /** True when a note was saved. */
+    private boolean stopRecordingAndSave() {
+        boolean saved = false;
         sRecording = false;
         boolean ok = true;
         if (recorder != null) {
@@ -198,14 +241,13 @@ public class RecorderService extends Service {
         if (!ok) {
             deleteOutput();
             toast("Too short, not saved.");
-            return;
+            return false;
         }
         if (partialFile != null && outputFile != null) {
             if (partialFile.length() > 0 && partialFile.renameTo(outputFile)) {
                 long secs = Math.max(1, (System.currentTimeMillis() - startedWall) / 1000);
                 postSavedNotification(secs);
-                Runnable r = sOnSaved;
-                if (r != null) new Handler(Looper.getMainLooper()).post(r);
+                saved = true;
             } else {
                 deleteOutput();
                 toast("Couldn't save the recording.");
@@ -213,6 +255,7 @@ public class RecorderService extends Service {
         }
         partialFile = null;
         outputFile = null;
+        return saved;
     }
 
     private void releaseRecorder() {
@@ -270,23 +313,39 @@ public class RecorderService extends Service {
     }
 
     private void postSavedNotification(long secs) {
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        if (nm == null) return;
-        PendingIntent open = PendingIntent.getActivity(this, 13,
-                new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        if (!showSaved(this, "Note saved to EchoVault (" + secs + " s)", "Writing it out…", false)) {
+            toast("Note saved to EchoVault (" + secs + " s)");
+        }
+    }
+
+    /** The saved note's notification, once its words are known. Silent: the first one already showed. */
+    static void showWritten(Context context, String text, String outcome) {
+        if (text == null || text.isEmpty()) return;
+        showSaved(context, outcome == null || outcome.isEmpty() ? "Note saved to EchoVault" : outcome, text, true);
+    }
+
+    private static boolean showSaved(Context context, String title, String text, boolean update) {
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm == null) return false;
+        createChannels(context);
+        PendingIntent open = PendingIntent.getActivity(context, 13,
+                new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification n = new Notification.Builder(this, CHANNEL_SAVED)
+        Notification n = new Notification.Builder(context, CHANNEL_SAVED)
                 .setSmallIcon(R.drawable.ic_notify_mic)
-                .setContentTitle("Note saved to EchoVault (" + secs + " s)")
-                .setContentText("Open EchoVault to see it transcribed")
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(update)
                 .setTimeoutAfter(30 * 60 * 1000L)
                 .setContentIntent(open)
                 .build();
         try {
             nm.notify(NOTIFY_SAVED, n);
-        } catch (SecurityException ignored) {
-            toast("Note saved to EchoVault (" + secs + " s)");
+            return true;
+        } catch (SecurityException e) {
+            return false;
         }
     }
 
