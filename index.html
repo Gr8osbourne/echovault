@@ -1107,6 +1107,7 @@
         ];
         // Spoken numbers in time phrases become digits ("pukul tiga petang" -> "pukul 3 petang").
         const rawTimes = numberWordsToDigits(raw);
+        times.push(...calendarPhrases(rawTimes));
         for (const re of timePatterns) {
           const matches = rawTimes.match(re);
           // Keep "at"/"by" on a bare hour: "3" alone reads poorly as a pill and is too short for dedupeClean.
@@ -1443,7 +1444,7 @@
         eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, ninety: 90
       };
       const NUM_WORD_RE = `(?:${Object.keys(NUM_WORDS).join('|')})(?:[\\s-]+(?:${Object.keys(NUM_WORDS).join('|')}|belas|puluh))*`;
-      const TIME_UNIT_RE = 'minit|minutes?|mins?|jam|hours?|hrs?|hari|days?';
+      const TIME_UNIT_RE = 'minit|minutes?|mins?|jam|hours?|hrs?|hari(?!\\s*bulan)|days?';
       function wordsToNumber(words) {
         let cur = 0;
         for (const w of String(words).toLowerCase().split(/[\s-]+/).filter(Boolean)) {
@@ -1455,10 +1456,10 @@
       }
       function numberWordsToDigits(t) {
         return t
-          .replace(new RegExp(`\\b(${NUM_WORD_RE})(?=\\s+(?:${TIME_UNIT_RE})\\b)`, 'gi'), (m) => String(wordsToNumber(m)))
+          .replace(new RegExp(`\\b(${NUM_WORD_RE})(?=\\s+(?:${TIME_UNIT_RE}|hari\\s*bulan|hb)\\b)`, 'gi'), (m) => String(wordsToNumber(m)))
           .replace(new RegExp(`\\b(pukul|pkl|jam)\\s+(${NUM_WORD_RE})\\b`, 'gi'), (_, w, n) => `${w} ${wordsToNumber(n)}`);
       }
-      const REL_UNIT_EN = (u) => (/^(?:minit|min)/i.test(u) ? 'minutes' : /^(?:jam|h)/i.test(u) ? 'hours' : 'days');
+      const REL_UNIT_EN = (u) => (/^(?:minit|min)/i.test(u) ? 'minutes' : /^(?:jam|ho|hr)/i.test(u) ? 'hours' : 'days');
       // "lagi 10 minit", "dalam masa 3 minit", "10 minit lagi", "half an hour" -> "in 10 minutes".
       function normalizeRelativeTime(txt) {
         let t = numberWordsToDigits(` ${txt} `);
@@ -1498,8 +1499,60 @@
         return t.replace(/\s+/g, ' ').trim();
       }
 
+      // ---- Calendar dates: "22 hari bulan", "22hb Disember", "22 December", "Dec 22nd", "before the 22nd" ----
+      const MONTHS = { jan: 0, feb: 1, mar: 2, mac: 2, apr: 3, may: 4, mei: 4, jun: 5, jul: 6, aug: 7, ogo: 7, sep: 8, oct: 9, okt: 9, nov: 10, dec: 11, dis: 11 };
+      const MONTH_RE = '(?:jan(?:uary|uari)?|feb(?:ruary|ruari)?|mar(?:ch)?|mac|apr(?:il)?|may|mei|june?|jul(?:y|ai)?|aug(?:ust)?|ogos|sep(?:t(?:ember)?)?|o[ck]t(?:ober)?|nov(?:ember)?|dec(?:ember)?|dis(?:ember)?)';
+      const MDAY_RE = '(?:3[01]|[12]\\d|0?[1-9])';
+      const CALENDAR_RES = [
+        new RegExp(`\\b(${MDAY_RE})\\s*(?:hari\\s*bulan|hb)\\b(?:\\s+(${MONTH_RE})\\b)?`, 'i'),
+        new RegExp(`\\b(${MDAY_RE})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${MONTH_RE})\\b`, 'i'),
+        new RegExp(`\\b(${MONTH_RE})\\s+(${MDAY_RE})(?:st|nd|rd|th)?\\b(?!\\s*(?::|am\\b|pm\\b))`, 'i'),
+        new RegExp(`(?<=\\b(?:on|by|before|until|sebelum)\\s+(?:the\\s+)?)(${MDAY_RE})(?:st|nd|rd|th)\\b(?!\\s+(?:floor|level|street|avenue|time|round|half|place|page|attempt|try|one|day|week|month|year))`, 'i')
+      ];
+      function calendarPhrases(text) {
+        const out = [];
+        for (const re of CALENDAR_RES) {
+          const m = re.exec(text);
+          // "at 10 may be late" isn't the 10th of May.
+          if (m && !/\bmay\b/.test(m[0])) out.push(m[0].trim());
+        }
+        return out;
+      }
+      // { date (start of day), phrase } or null. With no month it's the next such day; a month that
+      // went by up to two months ago is meant as past, longer ago as next year's.
+      function calendarDate(text, refDate) {
+        const ref = startOfDay(new Date(refDate || Date.now()));
+        const src = String(text || '');
+        for (const re of [...CALENDAR_RES.slice(0, 3), new RegExp(`^\\s*(${MDAY_RE})(?:st|nd|rd|th)\\b`, 'i')]) {
+          const m = re.exec(src);
+          if (!m) continue;
+          const day = Number(/^\d/.test(m[1]) ? m[1] : m[2]);
+          const name = /^\d/.test(m[1]) ? m[2] : m[1];
+          const real = (y, mo) => { const d = new Date(y, mo, day); return d.getDate() === day ? d : null; };
+          if (name) {
+            const mo = MONTHS[name.slice(0, 3).toLowerCase()];
+            let d = real(ref.getFullYear(), mo);
+            if (d && ref - d > 60 * 86400000) d = real(ref.getFullYear() + 1, mo);
+            if (d) return { date: d, phrase: m[0] };
+          } else {
+            for (let i = 0; i < 4; i++) {
+              const d = real(ref.getFullYear(), ref.getMonth() + i);
+              if (d && d >= ref) return { date: d, phrase: m[0] };
+            }
+          }
+        }
+        return null;
+      }
+
       function parseNaturalTimeToDate(timeText, refDate) {
         const now = refDate ? new Date(refDate) : new Date();
+        const cal = calendarDate(timeText, now);
+        if (cal) {
+          const rest = String(timeText).replace(cal.phrase, ' ').replace(new RegExp(DAY_RE.source, 'gi'), ' ').trim();
+          const clock = saysClock(rest) ? parseNaturalTimeToDate(rest, now) : null;
+          cal.date.setHours(clock ? clock.getHours() : 7, clock ? clock.getMinutes() : 0, 0, 0);
+          return cal.date;
+        }
         const target = new Date(now.getTime());
         const txt = normalizeMalayTime((timeText || '').toLowerCase().trim().replace(/\b([ap])\.\s?m\.?(?![a-z])/g, '$1m'));
 
@@ -1661,7 +1714,28 @@
         return mem.timeSaid === false || (at.getMinutes() === 0 && [7, 8, 9].includes(at.getHours()));
       }
 
-      // { at: Date, allDay, relative } or null. A time set by hand wins. "In 10 minutes" counts from
+      // "Sebelum 22 hari bulan" / "before Friday" is a deadline: the last day to do it is the day
+      // before. Only when the note's day is the one named after "before": Gemini may already have
+      // gone back a day, and "Monday ... before the 22nd" is about Monday.
+      const WEEKDAYS = [['sunday', 'ahad'], ['monday', 'isnin'], ['tuesday', 'selasa'], ['wednesday', 'rabu'], ['thursday', 'khamis'], ['friday', 'jumaat'], ['saturday', 'sabtu']];
+      function saidBefore(mem, day) {
+        const text = numberWordsToDigits(String(mem.transcript || '').toLowerCase());
+        const made = startOfDay(new Date(mem.createdAt || Date.now()));
+        const inDays = Math.round((startOfDay(day) - made) / 86400000);
+        const re = /\b(?:before|sebelum)\s+(?:(?:the|hari|tarikh|next|this|coming)\s+)*/g;
+        let m;
+        while ((m = re.exec(text))) {
+          const rest = text.slice(re.lastIndex);
+          const num = new RegExp(`^(?:${MONTH_RE}\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\b`, 'i').exec(rest);
+          if (num ? Number(num[1]) === day.getDate()
+            : WEEKDAYS[day.getDay()].some((w) => rest.startsWith(w))
+              || (inDays === 1 && /^(?:tomorrow|b?esok)\b/.test(rest)) || (inDays === 2 && /^lusa\b/.test(rest))) return true;
+        }
+        return false;
+      }
+
+      // { at: Date, allDay, relative, before } or null. before: the day named after "sebelum", when
+      // at is the day before it. A time set by hand wins. "In 10 minutes" counts from
       // when it was said, so the phrase parser does it exactly. Then Gemini's reading, then the parser.
       function noteEvent(mem) {
         const times = (mem.entities && mem.entities.times) || [];
@@ -1681,7 +1755,14 @@
           allDay = !clock && !saysClock(t);
         }
         if (!at || isNaN(at.getTime())) return null;
-        return { at: allDay ? startOfDay(at) : at, allDay, relative };
+        if (allDay) at = startOfDay(at);
+        if (allDay && at > startOfDay(new Date(made)) && saidBefore(mem, at)) {
+          const before = at;
+          at = new Date(before);
+          at.setDate(at.getDate() - 1);
+          return { at, allDay, relative, before };
+        }
+        return { at, allDay, relative };
       }
 
       // The morning brief reads out the day's all-day notes, so with it on they don't ring as well.
@@ -2055,7 +2136,7 @@
       const HINT_TAIL = /\s+(?:because|since|so that|so|but|which|and then|sebab|kerana|supaya|tapi|tetapi|lepas tu|kemudian|then|after that)\s+.*$/i;
 
       function shortenToHint(raw, times) {
-        let text = (raw || '').replace(/\s+/g, ' ').trim();
+        let text = numberWordsToDigits(raw || '').replace(/\s+/g, ' ').trim(); // times are kept in digits
         if (!text) return '';
         // "esok" read out on the day itself would be wrong, and the first note's time is said anyway.
         times.forEach((t) => {
@@ -3256,7 +3337,8 @@
             const whenText = !ev ? ''
               : ev.allDay ? `${ev.at.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}, all day`
               : ev.at.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-            const label = ev && ev.allDay ? `⏰ ${whenText} · ✎ set a time` : whenText && whenText.toLowerCase() !== t.toLowerCase() ? `⏰ ${t} · ${whenText} · ✎ change` : `⏰ ${t} · ✎ change`;
+            const before = ev && ev.before ? ` (before ${ev.before.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })})` : '';
+            const label = ev && ev.allDay ? `⏰ ${whenText}${before} · ✎ set a time` : whenText && whenText.toLowerCase() !== t.toLowerCase() ? `⏰ ${t} · ${whenText} · ✎ change` : `⏰ ${t} · ✎ change`;
             tagsRow.appendChild(makeTagPill(label, 'bg-ev-amber/15 text-ev-amber', () => openTimeEditor(memory.id)));
           } else {
             tagsRow.appendChild(makeTagPill(`⏰ ${t}`, 'bg-ev-amber/15 text-ev-amber', () => openRecallDrawer(t, `Time: ${t}`)));
@@ -4746,7 +4828,7 @@
           'This is a short voice note from a person in Malaysia. They may speak Malay, English, or both mixed together.',
           '1. transcript: write exactly what is said, word for word, in the language each part was spoken. Do not translate, summarise or add anything. Leave out filler sounds like "uh" and "erm". Use normal punctuation and capitals.',
           '2. places: every place where something happens or that someone goes to: venues, buildings, schools, areas or cities, each as one full name with normal capitals (for example "Mid Valley", "Bangsar South", "KLCC", "SMK Sri Aman"). Leave out where a person is from ("I am from Malaysia") and a country on its own ("I am in Malaysia"). Empty list if none.',
-          `3. event: if the note mentions something happening at a time or a reminder, the main one: a title of at most 6 words that says what it is for, in the language spoken, with no day or time in it (for example "Jumpa Ali pasal quotation"), its start as local date and time "YYYY-MM-DDTHH:MM", and its place if any. The note was recorded on ${weekday} ${localIso} (${zone}); work out words like "tomorrow", "esok", "Friday" or "in 10 minutes" from that. Between midnight and 4 AM, people say "tomorrow" for the day that has just started, so a note at 00:30 on Wednesday about "tomorrow at 7 PM" means Wednesday 19:00. A time with no am/pm said is usually daytime (3 means 3 PM, 9 means 9 AM). If only a day is said with no time of day ("Isnin depan", "on Friday"), start is that day at 00:00 and time_said is false; otherwise time_said is true. If neither a day nor a time is mentioned, give an empty title and start.`,
+          `3. event: if the note mentions something happening at a time or a reminder, the main one: a title of at most 6 words that says what it is for, in the language spoken, with no day or time in it (for example "Jumpa Ali pasal quotation"), its start as local date and time "YYYY-MM-DDTHH:MM", and its place if any. The note was recorded on ${weekday} ${localIso} (${zone}); work out words like "tomorrow", "esok", "Friday" or "in 10 minutes" from that. Between midnight and 4 AM, people say "tomorrow" for the day that has just started, so a note at 00:30 on Wednesday about "tomorrow at 7 PM" means Wednesday 19:00. A time with no am/pm said is usually daytime (3 means 3 PM, 9 means 9 AM). If only a day is said with no time of day ("Isnin depan", "on Friday"), start is that day at 00:00 and time_said is false; otherwise time_said is true. For "before" or "sebelum" a day, start is still the day named, not the day before. If neither a day nor a time is mentioned, give an empty title and start.`,
           'Numbers: write each number exactly as said. In Malay, "tiga" is 3 and "tiga puluh" is 30, "sepuluh" is 10, "lima belas" is 15, "dua puluh" is 20, "setengah jam" is half an hour. So "dalam masa tiga minit" is "dalam masa 3 minit", never 30. Listen for "puluh" before writing a multiple of ten. For "in N minutes", "lagi N minit" or "N minit lagi", the start is the recording time plus N minutes.',
           '4. language: "ms", "en" or "mixed".',
           'If nothing is said, give an empty transcript.'
@@ -6283,7 +6365,7 @@
       // When the place and time reading improves, read existing notes again once, so a note like
       // "meeting in Mid Valley at 3 p.m." gets its place, and (in the Android app) its reminder.
       // A place or time typed in Verify / Edit stays: only the extracted ones are refreshed.
-      const ENTITY_VERSION = 5; // 5: a day with no time is all day, so its reminder moves;  4: a country on its own is no longer a place
+      const ENTITY_VERSION = 6; // 6: calendar dates, and "before" a day is the day before;  5: a day with no time is all day, so its reminder moves;  4: a country on its own is no longer a place
       // Reads places, times and topics again with the current rules, keeping a place or time that
       // was typed in by hand (one the new reading doesn't already cover).
       function rereadEntities(mem) {
