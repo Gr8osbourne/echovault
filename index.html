@@ -4594,10 +4594,10 @@
             const spots = [[mid, s.y + s.r + 4], [mid, s.y - s.r - 19], [s.x + s.r + half + 4, s.y - 7], [s.x - s.r - half - 4, s.y - 7]]
               .map(([x, t]) => ({ x, l: x - half, r: x + half, t, b: t + 15 }));
             const clear = (q, others) => !others.some((o) => o.n !== n && o.l < q.r && o.r > q.l && o.t < q.b && o.b > q.t);
-            let free = spots.filter((q) => clear(q, taken));
+            const on = s.x < 0 || s.x > w ? spots : spots.filter((q) => q.l >= 2 && q.r <= w - 2); // whole, not cut by the edge
+            let box = on.find((q) => clear(q, taken));
             // Places, people and big topics may cover a corner of a neighbour, but never another name.
-            if (!free.length && n.kind === 'hub' && (n.hubType !== 'topic' || n.degree > 2)) free = spots.filter((q) => clear(q, taken.filter((o) => !o.n)));
-            const box = free.find((q) => q.l >= 2 && q.r <= w - 2) || free[0]; // whole on the screen if it can be
+            if (!box && n.kind === 'hub' && (n.hubType !== 'topic' || n.degree > 2)) box = on.find((q) => clear(q, taken.filter((o) => !o.n)));
             if (!box) continue;
             taken.push(box);
             this.named.add(n.label);
