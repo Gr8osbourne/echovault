@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.media.AudioManager;
 import android.os.Build;
+import android.provider.Settings;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -123,8 +124,15 @@ public class MorningBrief extends BroadcastReceiver {
         // mode only, not in total silence or alarms only, so neither does the voice.
         NotificationChannel ch = nm.getNotificationChannel(CHANNEL);
         boolean override = ch != null && ch.canBypassDnd() && filter == NotificationManager.INTERRUPTION_FILTER_PRIORITY;
-        return BriefText.quietReason(audio.getRingerMode() == AudioManager.RINGER_MODE_NORMAL, dnd, override,
+        // While Do Not Disturb is on, Android tells apps the ringer is silent whatever the person set
+        // (v0.24 stayed quiet because of that). The phone's own setting still has the real one.
+        int told = audio.getRingerMode();
+        int real = Settings.Global.getInt(context.getContentResolver(), Settings.Global.MODE_RINGER, told);
+        int ringer = dnd ? real : told;
+        String why = BriefText.quietReason(ringer == AudioManager.RINGER_MODE_NORMAL, dnd, override,
                 audio.getMode() != AudioManager.MODE_NORMAL, RecorderService.isRecording());
+        return why.isEmpty() ? "" : why + " (dnd " + filter + ", override " + (ch != null && ch.canBypassDnd())
+                + ", ringer " + told + "/" + real + ")";
     }
 
     // ---- What it says ----
