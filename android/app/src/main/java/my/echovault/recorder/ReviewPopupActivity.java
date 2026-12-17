@@ -20,10 +20,13 @@ import java.util.Date;
 import java.util.List;
 
 /**
- * The floating list the weekly review opens: for each note with no time, Done, Set a time or Just keep
+ * The floating list the weekly review opens, or with EXTRA_ALL every note with no time (from the
+ * Reminders window's "No time yet"): for each note with no time, Done, Set a time or Just keep
  * it. An answered note stays with Undo until the list closes. No answer is fine too: it comes back later.
  */
 public class ReviewPopupActivity extends Activity {
+    static final String EXTRA_ALL = "all";
+    private static final int MAX_ROWS = 100;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -33,10 +36,12 @@ public class ReviewPopupActivity extends Activity {
         ((TextView) findViewById(R.id.popup_title)).setText(R.string.review_title);
         findViewById(R.id.popup_close).setOnClickListener(v -> finish());
 
-        List<ReviewPick.Note> notes = WeeklyReview.current(this);
-        ((TextView) findViewById(R.id.popup_date)).setText(notes.isEmpty() ? R.string.review_none : R.string.review_ask);
+        boolean all = getIntent().getBooleanExtra(EXTRA_ALL, false);
+        List<ReviewPick.Note> notes = all ? WeeklyReview.all(this) : WeeklyReview.current(this);
+        ((TextView) findViewById(R.id.popup_date)).setText(notes.isEmpty() ? getString(R.string.review_none)
+                : all ? getString(R.string.review_all, notes.size()) : getString(R.string.review_ask));
         LinearLayout rows = findViewById(R.id.popup_rows);
-        for (ReviewPick.Note n : notes) rows.addView(row(rows, n));
+        for (ReviewPick.Note n : notes.subList(0, Math.min(MAX_ROWS, notes.size()))) rows.addView(row(rows, n));
 
         DisplayMetrics m = getResources().getDisplayMetrics();
         int width = Math.min(Math.round(m.widthPixels * 0.92f), Math.round(420 * m.density));
@@ -45,6 +50,13 @@ public class ReviewPopupActivity extends Activity {
         content.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         getWindow().setLayout(width, content.getMeasuredHeight() > max ? max : ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent); // the notification was tapped while this is open, or the other way round
+        recreate();
     }
 
     @Override

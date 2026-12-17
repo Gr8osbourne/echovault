@@ -329,7 +329,10 @@ final class NativeBridge {
     /** Shows and reads the weekly review now; false when no note is without a time. */
     @JavascriptInterface
     public boolean tryReview() {
-        return WeeklyReview.tryNow(activity.getApplicationContext());
+        if (!WeeklyReview.tryNow(activity.getApplicationContext())) return false;
+        // Open the floating list too: a notification alone is easy to miss while in the app.
+        main.post(() -> activity.startActivity(new Intent(activity, ReviewPopupActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+        return true;
     }
 
     /** Notes with no time, for the weekly review: {lead, notes: [{id, created, title, say}]}. */

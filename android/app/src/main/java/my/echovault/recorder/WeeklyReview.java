@@ -122,6 +122,13 @@ public class WeeklyReview extends BroadcastReceiver {
         return picked;
     }
 
+    /** Every open note with no time, the longest waiting first (the Reminders window's "No time yet"). */
+    static List<ReviewPick.Note> all(Context context) {
+        List<ReviewPick.Note> out = load(context);
+        out.sort((a, b) -> Long.compare(a.created, b.created));
+        return out;
+    }
+
     /** This week's notes that still need an answer. */
     static List<ReviewPick.Note> current(Context context) {
         List<ReviewPick.Note> out = new ArrayList<>();

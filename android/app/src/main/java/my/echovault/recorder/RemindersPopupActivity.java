@@ -81,6 +81,24 @@ public class RemindersPopupActivity extends Activity {
             rows.addView(v);
             for (ReminderBuckets.Note n : notes) rows.addView(note(inflater, rows, b, n, count, left));
         }
+        rows.addView(noTime(inflater, rows));
+    }
+
+    /** One line at the end: how many notes have no time, and the way to them. */
+    private View noTime(LayoutInflater inflater, ViewGroup rows) {
+        int n = WeeklyReview.all(this).size();
+        View v = inflater.inflate(R.layout.popup_no_time, rows, false);
+        ((TextView) v.findViewById(R.id.no_time_count)).setText(n == 0 ? getString(R.string.reminders_none) : n + "  ›");
+        if (n > 0) {
+            v.setOnClickListener(x -> {
+                startActivity(new Intent(this, ReviewPopupActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(ReviewPopupActivity.EXTRA_ALL, true));
+                finish();
+            });
+        } else {
+            v.setBackground(null);
+        }
+        return v;
     }
 
     private void showCount(TextView count, int left) {

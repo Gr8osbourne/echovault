@@ -2087,7 +2087,6 @@
         speechPulseTimeout: null,
         mediaRecorder: null,
         mediaStream: null,
-        audioChunks: [],
         audioMimeType: '',
         audioCtx: null,
         analyser: null,
@@ -2441,7 +2440,6 @@
         state.isRecording = true;
         state.speechOnlyCapture = true;
         state.mediaRecorder = null;
-        state.audioChunks = [];
         state.liveFinalTranscript = '';
         state.liveInterimTranscript = '';
         state.speechSessionFinals = '';
@@ -2471,7 +2469,27 @@
         }, 220);
       }
 
+      // The words that belong to a recording, taken when it stops.
+      function closeTake(take) {
+        take.text = `${state.liveFinalTranscript} ${state.liveInterimTranscript}`.trim();
+        take.heardBefore = state.speechFallbackText;
+        state.speechFallbackText = '';
+      }
+
       async function startRecording() {
+        if (state.isRecording || state.startingRecording) return;
+        state.startingRecording = true;
+        try {
+          // Straight on from the last note: don't wait for its final words, save what was heard.
+          if (state.hurryStop) state.hurryStop();
+          if (state.stopping) await state.stopping;
+          await beginRecording();
+        } finally {
+          state.startingRecording = false;
+        }
+      }
+
+      async function beginRecording() {
         // A toast or notice left over from the previous note would sit on top of the Live Draft box.
         el.actionToast.classList.add('hidden');
         el.systemNotice.classList.add('hidden');
@@ -2504,32 +2522,33 @@
             stream.getTracks().forEach((t) => t.stop());
             return false;
           }
+          // Everything this recording needs when it stops is its own, so the next one can start at once.
+          const take = { chunks: [], text: null, heardBefore: '' };
+          state.take = take;
           state.mediaStream = stream;
           state.isRecording = true;
-          state.audioChunks = [];
           state.liveFinalTranscript = '';
           state.liveInterimTranscript = '';
 
           const mimeType = getSupportedAudioMimeType();
           state.audioMimeType = mimeType;
-          state.mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+          const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+          state.mediaRecorder = recorder;
 
-          state.mediaRecorder.ondataavailable = (e) => {
-            if (e.data && e.data.size > 0) state.audioChunks.push(e.data);
+          recorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) take.chunks.push(e.data);
           };
 
-          state.mediaRecorder.onstop = async () => {
-            const finalMime = state.mediaRecorder?.mimeType || state.audioMimeType || 'audio/webm';
-            const audioBlob = new Blob(state.audioChunks, { type: finalMime });
-            const transcript = `${state.liveFinalTranscript} ${state.liveInterimTranscript}`.trim();
+          recorder.onstop = async () => {
+            if (take.text === null) closeTake(take); // it stopped by itself (the mic was taken away)
+            const finalMime = recorder.mimeType || mimeType || 'audio/webm';
+            const audioBlob = new Blob(take.chunks, { type: finalMime });
+            const transcript = take.text;
 
-            if (state.mediaStream) {
-              state.mediaStream.getTracks().forEach((t) => t.stop());
-              state.mediaStream = null;
-            }
+            stream.getTracks().forEach((t) => t.stop());
+            if (state.mediaStream === stream) state.mediaStream = null;
 
-            const heardBefore = state.speechFallbackText;
-            state.speechFallbackText = '';
+            const heardBefore = take.heardBefore;
             if (heardBefore) {
               await commitCapturedMemory({ audioBlob: null, audioMimeType: null, transcript: heardBefore, isAudioCapture: true });
             }
@@ -2542,7 +2561,7 @@
             });
           };
 
-          state.mediaRecorder.start(250);
+          recorder.start(250);
           startPulseVisualizer(stream);
           setRecordingVisuals(true);
 
@@ -2682,33 +2701,55 @@
         clearInterval(state.timerInterval);
         stopPulseVisualizer();
         setRecordingVisuals(false);
+        const speechOnly = state.speechOnlyCapture;
+        const recorder = state.mediaRecorder;
+        const take = state.take;
+        let released;
+        state.stopping = new Promise((r) => { released = r; }); // until the mic and the live text are free again
 
         // Ask the recogniser to finish and wait (briefly) for its last final result, so the end of
-        // what was said isn't lost or saved as a half-recognised interim.
-        if (state.speechRec) {
-          const endPromise = state.speechEndPromise;
-          try { state.speechRec.stop(); } catch (_) {}
-          if (endPromise) {
-            await Promise.race([endPromise, new Promise((r) => setTimeout(r, 1500))]);
+        // what was said isn't lost or saved as a half-recognised interim. A tap to record the next
+        // note ends the wait (hurryStop).
+        let transcript = '';
+        try {
+          const rec = state.speechRec;
+          if (rec) {
+            const endPromise = state.speechEndPromise;
+            const hurry = new Promise((r) => { state.hurryStop = r; });
+            try { rec.stop(); } catch (_) {}
+            if (endPromise) {
+              await Promise.race([endPromise, hurry, new Promise((r) => setTimeout(r, 1500))]);
+            }
+            state.hurryStop = null;
+            // Its late events must not reach the next note.
+            rec.onresult = rec.onerror = rec.onend = rec.onspeechstart = null;
+            try { rec.abort(); } catch (_) {}
+            state.speechRec = null;
           }
-          state.speechRec = null;
+          if (speechOnly) {
+            state.speechOnlyCapture = false;
+            transcript = `${state.liveFinalTranscript} ${state.liveInterimTranscript}`.trim();
+            state.liveFinalTranscript = '';
+            state.liveInterimTranscript = '';
+          } else if (recorder && recorder.state !== 'inactive') {
+            if (take) closeTake(take);
+            recorder.stop();
+          }
+        } finally {
+          state.hurryStop = null;
+          state.stopping = null;
+          released();
         }
 
-        if (state.speechOnlyCapture) {
-          state.speechOnlyCapture = false;
-          const transcript = `${state.liveFinalTranscript} ${state.liveInterimTranscript}`.trim();
-          if (!transcript) {
+        if (!speechOnly) return; // the recorder's onstop saves it
+        if (!transcript) {
+          if (!state.isRecording && !state.startingRecording) {
             showNotice('Nothing was heard. Check the mic permission, or type your thought below.');
             el.liveTranscriptBox.classList.add('hidden');
-            return;
           }
-          await commitCapturedMemory({ audioBlob: null, audioMimeType: null, transcript, isAudioCapture: true });
           return;
         }
-
-        if (state.mediaRecorder && state.mediaRecorder.state !== 'inactive') {
-          state.mediaRecorder.stop();
-        }
+        await commitCapturedMemory({ audioBlob: null, audioMimeType: null, transcript, isAudioCapture: true });
       }
 
       /* ==========================================================================
@@ -2751,7 +2792,9 @@
         //    "Saved" notice that fades, so capture stays fast.
         const hasAction = tier !== 'queued'
           && ((entities.places || []).length > 0 || (entities.times || []).length > 0);
-        if (hasAction) openActionToast(memory);
+        // Already on the next note: save this one quietly instead of covering the live text.
+        if (isAudioCapture && (state.isRecording || state.startingRecording)) { /* it's in Memories */ }
+        else if (hasAction) openActionToast(memory);
         else showSavedNotice(memory);
         if (tier === 'queued' && memory.audioBlob) scheduleAutoTranscribe(300, memory.id);
 
@@ -5209,6 +5252,8 @@
         } finally {
           state.whisperBusy = false;
           setWhisperButtonLabel();
+          // Notes recorded while this batch ran are next, right away (a failed one isn't retried here).
+          if (state.memories.some((m) => isWaitingForWhisper(m) && m.audioBlob && !m.autoTries && !withAudio.some((x) => x.id === m.id))) scheduleAutoTranscribe(300);
           if (!state.isRecording) el.captureStatusText.textContent = captureIdleText();
         }
       }
@@ -5226,7 +5271,7 @@
         autoTranscribeTimer = setTimeout(() => { autoTranscribeWaiting().catch((e) => console.warn('[auto transcribe]', e)); }, delay);
       }
       async function autoTranscribeWaiting() {
-        if (state.whisperBusy || state.isRecording) return scheduleAutoTranscribe(6000);
+        if (state.whisperBusy || state.isRecording) return scheduleAutoTranscribe(2000);
         const online = geminiUsable();
         const maxTries = online ? 4 : 2;
         let waiting = state.memories
@@ -5653,10 +5698,13 @@
        * app comes to the front, the inbox is read, each file becomes a queued note, the file is
        * removed only after it is safely in IndexedDB, and Whisper starts on the new notes. */
       let nativeInboxBusy = false;
+      let nativeInboxAgain = false;
       async function pullNativeInbox() {
         const N = window.EchoVaultNative;
-        if (!N || nativeInboxBusy) return;
+        if (!N) return;
+        if (nativeInboxBusy) { nativeInboxAgain = true; return; } // one more came in meanwhile
         nativeInboxBusy = true;
+        nativeInboxAgain = false;
         try {
           let list = [];
           try { list = JSON.parse(N.inboxList() || '[]'); } catch (_) { list = []; }
@@ -5681,6 +5729,7 @@
           showNotice('Couldn’t bring in the widget notes. They are kept and will be tried again.', 6000);
         } finally {
           nativeInboxBusy = false;
+          if (nativeInboxAgain) setTimeout(pullNativeInbox, 50);
         }
       }
       window.__evPullInbox = pullNativeInbox;
