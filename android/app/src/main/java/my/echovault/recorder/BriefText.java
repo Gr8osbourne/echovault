@@ -23,6 +23,20 @@ final class BriefText {
         return at > now ? at : day.plusDays(1).atTime(t).atZone(zone).toInstant().toEpochMilli();
     }
 
+    /** Why the brief should stay quiet, for the log, or "" if it may talk. */
+    static String quietReason(boolean ringerOn, boolean dnd, boolean overridesDnd, boolean inCall, boolean recording) {
+        if (recording) return "a note is being recorded";
+        if (inCall) return "in a call";
+        if (dnd && !overridesDnd) return "Do Not Disturb is on";
+        if (!ringerOn) return "the phone is on silent or vibrate";
+        return "";
+    }
+
+    /** The volume step to talk at: at least this percent of the loudest, never lower than it is now. */
+    static int volumeFor(int current, int max, int percent) {
+        return Math.max(current, Math.min(max, (max * percent + 99) / 100));
+    }
+
     static String title(int count, boolean malay) {
         if (malay) return count == 0 ? "Tiada peringatan hari ini" : "Hari ini ada " + count + " perkara";
         return count == 0 ? "No reminders today" : count == 1 ? "1 thing today" : count + " things today";

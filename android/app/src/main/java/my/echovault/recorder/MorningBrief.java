@@ -39,6 +39,11 @@ public class MorningBrief extends BroadcastReceiver {
         return !"en".equals(prefs(context).getString("lang", "ms"));
     }
 
+    /** The least volume to talk at, in percent; 0 leaves the phone's volume alone. */
+    static int volume(Context context) {
+        return prefs(context).getInt("volume", 70);
+    }
+
     static JSONObject settings(Context context) {
         SharedPreferences p = prefs(context);
         JSONObject o = new JSONObject();
@@ -47,14 +52,16 @@ public class MorningBrief extends BroadcastReceiver {
             o.put("minute", p.getInt("minute", 7 * 60 + 30));
             o.put("speak", p.getBoolean("speak", true));
             o.put("lang", p.getString("lang", "ms"));
+            o.put("volume", volume(context));
         } catch (JSONException ignored) {
         }
         return o;
     }
 
-    static void save(Context context, boolean on, int minute, boolean speak, String lang) {
+    static void save(Context context, boolean on, int minute, boolean speak, String lang, int volume) {
         prefs(context).edit().putBoolean("on", on).putInt("minute", Math.max(0, Math.min(1439, minute)))
-                .putBoolean("speak", speak).putString("lang", "en".equals(lang) ? "en" : "ms").apply();
+                .putBoolean("speak", speak).putString("lang", "en".equals(lang) ? "en" : "ms")
+                .putInt("volume", Math.max(0, Math.min(100, volume))).apply();
         schedule(context);
     }
 
@@ -87,8 +94,9 @@ public class MorningBrief extends BroadcastReceiver {
         if (!ACTION_BRIEF.equals(intent.getAction())) return;
         schedule(context); // tomorrow's
         if (!prefs(context).getBoolean("on", false) || !RemindersWidgetProvider.hasList(context)) return;
-        boolean read = prefs(context).getBoolean("speak", true) && !today(context).isEmpty() && mayMakeNoise(context);
-        if (read) {
+        String quiet = !prefs(context).getBoolean("speak", true) ? "reading aloud is switched off"
+                : today(context).isEmpty() ? "nothing on today" : quietReason(context);
+        if (quiet.isEmpty()) {
             try {
                 context.startForegroundService(BriefService.intent(context, BriefService.ACTION_READ));
                 Reminders.log(context, "morning brief: reading aloud");
@@ -98,22 +106,25 @@ public class MorningBrief extends BroadcastReceiver {
                 Reminders.log(context, "morning brief: couldn't read aloud (" + e.getClass().getSimpleName() + ")");
             }
         } else {
-            Reminders.log(context, "morning brief: notification only");
+            Reminders.log(context, "morning brief: notification only, " + quiet);
         }
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         if (nm != null) nm.notify(NOTIFY_ID, notification(context, false));
     }
 
-    /** Not on silent, vibrate or Do Not Disturb, not in a call, not recording a note. */
-    private static boolean mayMakeNoise(Context context) {
+    /** Why it shouldn't talk right now, or "" if it may. */
+    private static String quietReason(Context context) {
         AudioManager audio = context.getSystemService(AudioManager.class);
         NotificationManager nm = context.getSystemService(NotificationManager.class);
-        if (audio == null || nm == null) return false;
+        if (audio == null || nm == null) return "no sound service";
         int filter = nm.getCurrentInterruptionFilter();
-        return audio.getRingerMode() == AudioManager.RINGER_MODE_NORMAL
-                && audio.getMode() == AudioManager.MODE_NORMAL
-                && (filter == NotificationManager.INTERRUPTION_FILTER_ALL || filter == NotificationManager.INTERRUPTION_FILTER_UNKNOWN)
-                && !RecorderService.isRecording();
+        boolean dnd = filter != NotificationManager.INTERRUPTION_FILTER_ALL && filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN;
+        // "Override Do Not Disturb" on the Morning brief category. Android honours it in the usual
+        // mode only, not in total silence or alarms only, so neither does the voice.
+        NotificationChannel ch = nm.getNotificationChannel(CHANNEL);
+        boolean override = ch != null && ch.canBypassDnd() && filter == NotificationManager.INTERRUPTION_FILTER_PRIORITY;
+        return BriefText.quietReason(audio.getRingerMode() == AudioManager.RINGER_MODE_NORMAL, dnd, override,
+                audio.getMode() != AudioManager.MODE_NORMAL, RecorderService.isRecording());
     }
 
     // ---- What it says ----

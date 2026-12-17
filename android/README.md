@@ -27,8 +27,9 @@ One app that is EchoVault itself, plus a home-screen widget that records a note 
   brief): once a day at the picked time (7:30 AM at first) a notification lists today's reminders in full and the phone's own
   voice gives a short rundown in Malay or English: how many, the first with its time, then a few-word hint for up to three
   more. Hints are Gemini's event title when the note has one, else made on the phone (`noteHint`). Stop button. No Malay voice: Indonesian, else English. On silent, vibrate, Do Not
-  Disturb, in a call or while recording, only the notification shows (with Read aloud). With nothing today it doesn't speak.
-  Free and offline.
+  Disturb (unless the Morning brief category overrides it, v0.23), in a call or while recording, only the notification shows (with Read aloud). With nothing today it doesn't speak.
+  Free and offline. While it talks the media volume goes up to at least 70% (v0.23, changeable), then back; not with
+  headphones or Bluetooth.
 
 Version: `android/VERSION` (shown next to the title, e.g. v0.4). Bump it for each test build.
 

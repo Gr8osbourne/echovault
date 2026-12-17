@@ -34,6 +34,14 @@ public class BriefTextTest {
         same(BriefText.time(at("2026-12-17T00:00"), false, KL), "at 12 AM");
         same(BriefText.nextAt(at("2026-12-17T07:29"), 450, KL), at("2026-12-17T07:30"));
         same(BriefText.nextAt(now, 450, KL), at("2026-12-18T07:30")); // not twice on one day
+        same(BriefText.quietReason(true, false, false, false, false), "");
+        same(BriefText.quietReason(true, true, false, false, false), "Do Not Disturb is on");
+        same(BriefText.quietReason(true, true, true, false, false), ""); // overridden for Morning brief
+        same(BriefText.quietReason(false, true, true, false, false), "the phone is on silent or vibrate");
+        same(BriefText.quietReason(true, true, true, true, false), "in a call");
+        same(BriefText.volumeFor(3, 25, 70), 18);
+        same(BriefText.volumeFor(22, 25, 70), 22); // never turns it down
+        same(BriefText.volumeFor(0, 15, 100), 15);
         System.out.println(failed == 0 ? "all brief tests passed" : failed + " failed");
         System.exit(failed == 0 ? 0 : 1);
     }

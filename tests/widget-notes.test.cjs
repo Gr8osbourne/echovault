@@ -19,7 +19,7 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
   const native = new Proxy({
     setWidgetNotes: (json) => { sent = JSON.parse(json); },
     takeWidgetOpen: () => { const o = open; open = ''; return o; },
-    briefSettings: () => '{"on":false,"minute":450,"speak":true,"lang":"ms"}',
+    briefSettings: () => '{"on":false,"minute":450,"speak":true,"lang":"ms","volume":70}',
     setBrief: (...a) => { brief = a; },
     tryBrief: () => { tried++; },
     widgetDone: () => JSON.stringify(ticks),
@@ -95,7 +95,8 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
   set('briefOn', 'checked', true);
   set('briefTime', 'value', '08:05');
   set('briefLang', 'value', 'en');
-  check('its settings reach the phone', JSON.stringify(brief) === '[true,485,true,"en"]', brief);
+  set('briefVolume', 'value', '100');
+  check('its settings reach the phone', JSON.stringify(brief) === '[true,485,true,"en",100]', brief);
   set('briefTime', 'value', '');
   check('a cleared time keeps the last one', brief[1] === 485, brief);
   d.getElementById('briefTryBtn').click();

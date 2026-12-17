@@ -304,15 +304,15 @@ final class NativeBridge {
         RemindersWidgetProvider.save(activity.getApplicationContext(), json);
     }
 
-    /** The morning brief's settings: {on, minute (of the day), speak, lang: "ms" or "en"}. */
+    /** The morning brief's settings: {on, minute (of the day), speak, lang: "ms" or "en", volume (least percent, 0 = as it is)}. */
     @JavascriptInterface
     public String briefSettings() {
         return MorningBrief.settings(activity).toString();
     }
 
     @JavascriptInterface
-    public void setBrief(boolean on, int minute, boolean speak, String lang) {
-        MorningBrief.save(activity.getApplicationContext(), on, minute, speak, lang);
+    public void setBrief(boolean on, int minute, boolean speak, String lang, int volume) {
+        MorningBrief.save(activity.getApplicationContext(), on, minute, speak, lang, volume);
     }
 
     /** Reads today's brief now, to hear how it sounds. */

@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.os.Handler;
@@ -29,6 +30,8 @@ public class BriefService extends Service {
     private TextToSpeech tts;
     private AudioFocusRequest focus;
     private boolean reading = false;
+    private int volumeBefore = -1; // -1: not raised
+    private int volumeRaised = -1;
 
     static Intent intent(Context context, String action) {
         return new Intent(context, BriefService.class).setAction(action);
@@ -86,9 +89,54 @@ public class BriefService extends Service {
             finish();
             return;
         }
+        raiseVolume(audio);
         String text = BriefText.spoken(MorningBrief.today(this), System.currentTimeMillis(), malay, ZoneId.systemDefault());
         tts.playSilentUtterance(1200, TextToSpeech.QUEUE_FLUSH, "pause"); // let the notification sound finish
         if (tts.speak(text, TextToSpeech.QUEUE_ADD, null, "brief") != TextToSpeech.SUCCESS) finish();
+    }
+
+    /** Loud enough to hear across a room, but never into someone's ears. */
+    private void raiseVolume(AudioManager audio) {
+        int percent = MorningBrief.volume(this);
+        if (percent == 0 || audio.isVolumeFixed() || headphonesOn(audio)) return;
+        int now = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int want = BriefText.volumeFor(now, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC), percent);
+        if (want <= now) return;
+        try {
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0);
+            volumeBefore = now;
+            volumeRaised = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+        } catch (SecurityException e) {
+            Reminders.log(this, "morning brief: the phone didn't let it raise the volume");
+        }
+    }
+
+    /** Back to how it was, unless the person changed it while it was talking. */
+    private void restoreVolume(AudioManager audio) {
+        if (volumeBefore < 0) return;
+        try {
+            if (audio != null && audio.getStreamVolume(AudioManager.STREAM_MUSIC) == volumeRaised) {
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, volumeBefore, 0);
+            }
+        } catch (SecurityException ignored) {
+        }
+        volumeBefore = -1;
+    }
+
+    private static boolean headphonesOn(AudioManager audio) {
+        for (AudioDeviceInfo d : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            switch (d.getType()) {
+                case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+                case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+                case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
+                case AudioDeviceInfo.TYPE_USB_HEADSET:
+                case AudioDeviceInfo.TYPE_HEARING_AID:
+                case 26: // TYPE_BLE_HEADSET, Android 12+
+                    return true;
+                default:
+            }
+        }
+        return false;
     }
 
     private boolean use(String tag) {
@@ -105,6 +153,7 @@ public class BriefService extends Service {
             tts = null;
         }
         AudioManager audio = getSystemService(AudioManager.class);
+        restoreVolume(audio); // before music that was paused carries on
         if (focus != null && audio != null) audio.abandonAudioFocusRequest(focus);
         focus = null;
         if (reading) {

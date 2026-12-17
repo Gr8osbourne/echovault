@@ -577,7 +577,14 @@
                 <option value="ms">Bahasa Melayu</option>
                 <option value="en">English</option>
               </select>
-              <p class="text-xs text-ev-muted">The notification lists every note in full. On silent, vibrate or Do Not Disturb you only get the notification.</p>
+              <select id="briefVolume" aria-label="Volume of the brief" class="w-full px-3 py-2 rounded-lg text-sm font-medium bg-ev-surface border border-ev-border text-ev-text">
+                <option value="0">🔉 Phone's own volume</option>
+                <option value="50">🔊 Medium (at least 50%)</option>
+                <option value="70">🔊 Loud (at least 70%)</option>
+                <option value="100">🔊 Loudest</option>
+              </select>
+              <p class="text-xs text-ev-muted">Turns the volume up only while it talks, then back. Not with headphones or Bluetooth.</p>
+              <p class="text-xs text-ev-muted">The notification lists every note in full. On silent or vibrate you only get the notification. The same on Do Not Disturb, unless you turn on Override Do Not Disturb for Morning brief in the phone's notification settings.</p>
               <button id="briefTryBtn" type="button" class="w-full px-3 py-2 rounded-lg text-sm font-medium bg-ev-surface border border-ev-border text-ev-text hover:bg-ev-surfaceHover transition">🔊 Hear it now</button>
             </div>
           </div>
@@ -1851,7 +1858,7 @@
         const N = window.EchoVaultNative;
         if (!N.setBrief) return;
         const $ = (id) => document.getElementById(id);
-        let s = { on: false, minute: 450, speak: true, lang: 'ms' };
+        let s = { on: false, minute: 450, speak: true, lang: 'ms', volume: 70 };
         try { s = { ...s, ...JSON.parse(N.briefSettings()) }; } catch (_) {}
         const two = (n) => String(n).padStart(2, '0');
         $('briefSettings').classList.remove('hidden');
@@ -1859,6 +1866,7 @@
         $('briefTime').value = `${two(Math.floor(s.minute / 60))}:${two(s.minute % 60)}`;
         $('briefSpeak').checked = s.speak;
         $('briefLang').value = s.lang;
+        $('briefVolume').value = String(s.volume);
         const show = () => $('briefOptions').classList.toggle('hidden', !$('briefOn').checked);
         show();
         const save = () => {
@@ -1867,10 +1875,11 @@
           s.on = $('briefOn').checked;
           s.speak = $('briefSpeak').checked;
           s.lang = $('briefLang').value;
-          N.setBrief(s.on, s.minute, s.speak, s.lang);
+          s.volume = Number($('briefVolume').value);
+          N.setBrief(s.on, s.minute, s.speak, s.lang, s.volume);
           show();
         };
-        ['briefOn', 'briefTime', 'briefSpeak', 'briefLang'].forEach((id) => $(id).addEventListener('change', save));
+        ['briefOn', 'briefTime', 'briefSpeak', 'briefLang', 'briefVolume'].forEach((id) => $(id).addEventListener('change', save));
         $('briefTryBtn').addEventListener('click', () => N.tryBrief());
       }
 
