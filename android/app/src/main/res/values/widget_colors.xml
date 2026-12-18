@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Record widget colours, Material 3 roles. Android 12+ uses the wallpaper colours (values-v31). -->
+<resources>
+    <color name="w_container">#FFEDEEF4</color>
+    <color name="w_on_container">#FF1A1C20</color>
+    <color name="w_muted">#FF44474E</color>
+    <color name="w_primary_container">#FFD8E2FF</color>
+    <color name="w_on_primary_container">#FF001A41</color>
+    <color name="w_error_container">#FFFFDAD6</color>
+    <color name="w_on_error_container">#FF410002</color>
+    <color name="w_error">#FFBA1A1A</color>
+    <color name="w_on_error">#FFFFFFFF</color>
+    <dimen name="w_radius">24dp</dimen>
+    <!-- v0.18: the tile follows the wallpaper again; only the mic's rounded square is EchoVault
+         green (#148038, like the app's record button) with a white mic, in light and dark mode. -->
+    <color name="w_brand">#FF148038</color>
+    <color name="w_brand_icon_bg">#2EFFFFFF</color>
+    <color name="w_rec">#FFB3261E</color>
+    <color name="w_rec_icon_bg">#33FFFFFF</color>
+    <color name="w_on_brand">#FFFFFFFF</color>
+    <!-- v0.24: the Reminders icon is sky blue, so it isn't mistaken for the green Record icon; the
+         tick boxes in its list match (lighter in dark mode so they stand out). -->
+    <color name="w_reminders">#FF0277BD</color>
+    <color name="w_tick">#FF0277BD</color>
+</resources>

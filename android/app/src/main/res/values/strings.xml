@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">EchoVault</string>
+    <string name="widget_name">EchoVault Record</string>
+    <string name="widget_description">Tap to record a note, tap again to stop. Nothing opens.</string>
+    <string name="widget_record">Record</string>
+    <string name="widget_stop">Tap to stop</string>
+    <string name="widget_setup">Set up</string>
+    <string name="reminders_widget_name">EchoVault Reminders</string>
+    <string name="reminders_widget_description">An icon with today\'s count. Tap it for a floating list of your reminders.</string>
+    <string name="reminders_title">Reminders</string>
+    <string name="reminders_today">Today</string>
+    <string name="reminders_tomorrow">Tomorrow</string>
+    <string name="reminders_two_days">In 2 days</string>
+    <string name="reminders_week">Within 1 week</string>
+    <string name="reminders_month">Within 1 month</string>
+    <string name="reminders_none">None</string>
+    <string name="reminders_untitled">Voice note</string>
+    <string name="reminders_open_once">Open EchoVault once to show your reminders here.</string>
+    <string name="reminders_icon">Reminders, %1$d today</string>
+    <string name="reminders_done">Done: %1$s</string>
+    <string name="reminders_close">Close</string>
+    <string name="reminders_all_day">All day</string>
+    <string name="reminders_no_time">No time yet</string>
+    <string name="review_all">%1$d waiting, longest first</string>
+    <string name="review_title">Notes with no time</string>
+    <string name="review_ask">What would you like to do with these?</string>
+    <string name="review_none">Nothing waiting.</string>
+    <string name="review_recorded">Recorded %1$s</string>
+    <string name="review_done">Done</string>
+    <string name="review_time">Set a time</string>
+    <string name="review_keep">Just keep it</string>
+    <string name="review_undo">Undo</string>
+    <string name="review_is_done">Done</string>
+    <string name="review_is_kept">Kept as a note. It won\'t come up again.</string>
+    <string name="review_passed">That time has already passed. Pick a later one.</string>
+    <string name="change_title">Changed plans</string>
+    <string name="change_waiting">%1$d to confirm</string>
+    <string name="change_said">You said: %1$s</string>
+    <string name="change_none">None of these, keep it as a new note</string>
+    <string name="change_kept">Kept as a new note</string>
+    <string name="change_moved">Moved to %1$s. Undo is on the note in EchoVault.</string>
+    <string name="change_cancelled">Cancelled. Undo is on the note in EchoVault.</string>
+    <string name="change_off">Moved to No time yet. Undo is on the note in EchoVault.</string>
+</resources>

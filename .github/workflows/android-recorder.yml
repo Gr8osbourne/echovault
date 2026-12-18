@@ -1,0 +1,180 @@
+name: EchoVault Recorder (Android)
+
+on:
+  push:
+    branches: [feat/android-record-widget]
+    paths:
+      - 'android/**'
+      - 'index.html'
+      - 'manifest.webmanifest'
+      - 'icons/**'
+      - '.github/workflows/android-recorder.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-recorder
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Check the app's scripts load
+        # v0.12 shipped with a broken quote that stopped every button. Fail the build instead.
+        run: |
+          python3 - <<'PY'
+          import re, subprocess, sys, tempfile, os
+          s = open('index.html', encoding='utf-8').read()
+          blocks = re.findall(r'<script(?![^>]*src)[^>]*>(.*?)</script>', s, re.S)
+          bad = 0
+          for i, b in enumerate(blocks):
+              f = os.path.join(tempfile.gettempdir(), f'ev_script_{i}.js')
+              open(f, 'w', encoding='utf-8').write(b)
+              r = subprocess.run(['node', '--check', f], capture_output=True, text=True)
+              if r.returncode:
+                  bad += 1
+                  print(r.stderr)
+          print(f'{len(blocks)} scripts checked, {bad} broken')
+          sys.exit(1 if bad else 0)
+          PY
+
+      - name: Test place tags
+        # A country on its own ("I'm in Malaysia") must not become a place to navigate to.
+        run: |
+          mkdir -p /tmp/evtest && cd /tmp/evtest && npm init -y >/dev/null && npm install --no-audit --no-fund jsdom@24 fake-indexeddb@6 >/dev/null
+          NODE_PATH=/tmp/evtest/node_modules node "$GITHUB_WORKSPACE/tests/places.test.cjs" "$GITHUB_WORKSPACE/index.html"
+
+      - name: Test the Reminders list and morning brief
+        run: |
+          NODE_PATH=/tmp/evtest/node_modules node tests/widget-notes.test.cjs index.html
+          NODE_PATH=/tmp/evtest/node_modules node tests/back-to-back.test.cjs index.html
+          NODE_PATH=/tmp/evtest/node_modules node tests/all-day.test.cjs index.html
+          NODE_PATH=/tmp/evtest/node_modules node tests/before.test.cjs index.html
+          NODE_PATH=/tmp/evtest/node_modules node tests/change.test.cjs index.html
+          NODE_PATH=/tmp/evtest/node_modules node tests/background.test.cjs index.html
+          NODE_PATH=/tmp/evtest/node_modules node tests/all-day-brief.test.cjs index.html
+          (cd /tmp/evtest && npm install --no-audit --no-fund puppeteer-core@23 tailwindcss@3 postcss@8 >/dev/null)
+          NODE_PATH=/tmp/evtest/node_modules node tests/map.test.cjs index.html
+          mkdir -p /tmp/evjava
+          javac -encoding UTF-8 -d /tmp/evjava android/app/src/main/java/my/echovault/recorder/{ReminderBuckets,BriefText,ReviewPick}.java tests/*.java
+          java -cp /tmp/evjava my.echovault.recorder.ReminderBucketsTest
+          java -cp /tmp/evjava my.echovault.recorder.BriefTextTest
+          java -cp /tmp/evjava my.echovault.recorder.ReviewPickTest
+
+      # One fixed signing key for every build, so a new version installs over the old one.
+      # Android refuses an update signed with another key, and the only way round that is
+      # uninstalling, which deletes the notes. The key is never committed to this public repo:
+      # it comes from the EV_KEYSTORE_B64 secret if one is set, otherwise from this cache
+      # (each run saves a fresh entry, so it doesn't expire while builds keep coming).
+      - name: Restore signing key
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/echovault-signing
+          key: echovault-signing-v2-${{ github.run_id }}
+          restore-keys: echovault-signing-v2-
+
+      - name: Signing key
+        env:
+          EV_KEYSTORE_B64: ${{ secrets.EV_KEYSTORE_B64 }}
+          EV_KEYSTORE_PASS_SECRET: ${{ secrets.EV_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          DIR="$HOME/echovault-signing"; KS="$DIR/echovault.jks"; mkdir -p "$DIR"
+          PASS="${EV_KEYSTORE_PASS_SECRET:-echovault-test-key}"
+          if [ -n "${EV_KEYSTORE_B64:-}" ]; then
+            echo "$EV_KEYSTORE_B64" | base64 -d > "$KS"; echo "Using the key from the repo secret."
+          elif [ -f "$KS" ]; then
+            echo "Using the saved signing key."
+          else
+            echo "No saved signing key: making one."
+            keytool -genkeypair -keystore "$KS" -storepass "$PASS" -keypass "$PASS" -alias echovault \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=EchoVault test build" -noprompt
+          fi
+          FP=$(keytool -exportcert -keystore "$KS" -storepass "$PASS" -alias echovault | sha256sum | cut -d' ' -f1)
+          echo "Signing certificate SHA-256: $FP"
+          # Refuse to publish an APK that wouldn't install over the last one.
+          if [ -f android/signing-cert.sha256 ]; then
+            WANT=$(tr -d '[:space:]' < android/signing-cert.sha256)
+            if [ "$FP" != "$WANT" ]; then
+              echo "::error::The signing key changed ($FP, expected $WANT). This APK would not install over the last build, so it isn't published. Restore the key (EV_KEYSTORE_B64 secret) first."
+              exit 1
+            fi
+          fi
+          echo "EV_KEYSTORE_FILE=$KS" >> "$GITHUB_ENV"
+          echo "EV_KEYSTORE_PASS=$PASS" >> "$GITHUB_ENV"
+
+      - name: Save signing key
+        uses: actions/cache/save@v4
+        with:
+          path: ~/echovault-signing
+          key: echovault-signing-v2-${{ github.run_id }}
+
+      - name: Build debug APK
+        run: gradle -p android assembleDebug --no-daemon --stacktrace
+
+      - name: Name the APK
+        run: |
+          VERSION=$(tr -d '[:space:]' < android/VERSION)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "EchoVault-v$VERSION.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk EchoVaultRecorder.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EchoVault-v${{ env.VERSION }}
+          path: EchoVault-v${{ env.VERSION }}.apk
+
+      # Recording with the app closed depends on what Android really allows, so it's tried on an
+      # emulator before anything is published.
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Record with the app closed, on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash tests/emulator-background.sh EchoVaultRecorder.apk
+
+      # Each version keeps its own download: .../releases/download/echovault-app-v0.2/EchoVault-v0.2.apk
+      # A rebuild of the same version replaces it. recorder-test always holds the newest build.
+      - name: Publish this version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="echovault-app-v$VERSION"
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" "EchoVault-v$VERSION.apk" \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "EchoVault app v$VERSION (test build)" \
+            --notes "$(git log -1 --format=%B "$GITHUB_SHA")"
+
+      - name: Update the newest-build link
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete recorder-test --yes --cleanup-tag || true
+          gh release create recorder-test EchoVaultRecorder.apk \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "EchoVault app, newest test build (v$VERSION)" \
+            --notes "Newest test build: v$VERSION. Each version also has its own release, echovault-app-v$VERSION."

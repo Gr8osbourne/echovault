@@ -15,3 +15,9 @@ dist/
 *.log
 .vscode/
 .idea/
+
+# Android recorder
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties

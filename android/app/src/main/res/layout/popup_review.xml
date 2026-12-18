@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One note in the weekly review: the note, then three answers, or the answer given with Undo. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingTop="12dp">
+
+    <TextView
+        android:id="@+id/review_note"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?android:attr/selectableItemBackground"
+        android:ellipsize="end"
+        android:maxLines="3"
+        android:paddingHorizontal="20dp"
+        android:textColor="@color/w_on_container"
+        android:textSize="15sp" />
+
+    <TextView
+        android:id="@+id/review_when"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="20dp"
+        android:textColor="@color/w_muted"
+        android:textSize="13sp" />
+
+    <LinearLayout
+        android:id="@+id/review_buttons"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp">
+
+        <Button
+            android:id="@+id/review_done"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:maxLines="1"
+            android:paddingHorizontal="2dp"
+            android:text="@string/review_done"
+            android:textAllCaps="false"
+            android:textColor="@color/w_tick"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/review_time"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:maxLines="1"
+            android:paddingHorizontal="2dp"
+            android:text="@string/review_time"
+            android:textAllCaps="false"
+            android:textColor="@color/w_tick"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/review_keep"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:maxLines="1"
+            android:paddingHorizontal="2dp"
+            android:text="@string/review_keep"
+            android:textAllCaps="false"
+            android:textColor="@color/w_tick"
+            android:textSize="14sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/review_result"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="20dp"
+        android:paddingEnd="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/review_answer"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="sans-serif-medium"
+            android:textColor="@color/w_on_container"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/review_undo"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:text="@string/review_undo"
+            android:textAllCaps="false"
+            android:textColor="@color/w_tick"
+            android:textSize="14sp" />
+    </LinearLayout>
+</LinearLayout>

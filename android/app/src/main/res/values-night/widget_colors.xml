@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="w_container">#FF1E2025</color>
+    <color name="w_on_container">#FFE2E2E9</color>
+    <color name="w_muted">#FFC4C6D0</color>
+    <color name="w_primary_container">#FF284777</color>
+    <color name="w_on_primary_container">#FFD8E2FF</color>
+    <color name="w_error_container">#FF93000A</color>
+    <color name="w_on_error_container">#FFFFDAD6</color>
+    <color name="w_error">#FFFFB4AB</color>
+    <color name="w_on_error">#FF690005</color>
+    <color name="w_tick">#FF81D4FA</color>
+</resources>

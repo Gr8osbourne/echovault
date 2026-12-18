@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ev_canvas">#FF0B0D10</color>
+    <color name="ev_surface">#FF151921</color>
+    <color name="ev_border">#FF232936</color>
+    <color name="ev_text">#FFF4F6F8</color>
+    <color name="ev_muted">#FF8B93A1</color>
+    <color name="ev_coral">#FFFF5A36</color>
+    <color name="ev_cyan">#FF38BDF8</color>
+</resources>
