@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.speech.ModelDownloadListener;
 import android.speech.RecognitionListener;
 import android.speech.RecognitionSupport;
 import android.speech.RecognitionSupportCallback;
@@ -51,6 +52,11 @@ final class PhoneSpeech {
     private final Handler main = new Handler(Looper.getMainLooper());
     private SpeechRecognizer recognizer;
     private boolean busy = false;
+    // One language check and one download request at a time, each with its own recognizer that is
+    // always destroyed, so tapping around in Settings can't pile up connections to the phone's
+    // speech service.
+    private SpeechRecognizer checker;
+    private SpeechRecognizer downloader;
 
     PhoneSpeech(Context context) {
         this.context = context;
@@ -79,6 +85,11 @@ final class PhoneSpeech {
                 recognizer.destroy();
                 recognizer = null;
             }
+            for (SpeechRecognizer r : new SpeechRecognizer[]{checker, downloader}) {
+                if (r != null) try { r.destroy(); } catch (RuntimeException ignored) {}
+            }
+            checker = null;
+            downloader = null;
             busy = false;
         });
     }
@@ -110,13 +121,28 @@ final class PhoneSpeech {
                 done.accept("{\"available\":false}");
                 return;
             }
+            if (checker != null) {
+                done.accept("{\"available\":true,\"error\":-3}"); // one check is already running
+                return;
+            }
             SpeechRecognizer r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context);
+            checker = r;
+            boolean[] answered = {false};
+            Consumer<String> answer = (json) -> main.post(() -> {
+                if (answered[0]) return;
+                answered[0] = true;
+                if (checker == r) checker = null;
+                try { r.destroy(); } catch (RuntimeException ignored) {}
+                done.accept(json);
+            });
+            // A speech service that never answers: give up after 10 s.
+            main.postDelayed(() -> answer.accept("{\"available\":true,\"error\":-2}"), 10000);
             try {
                 r.checkRecognitionSupport(baseIntent(lang), context.getMainExecutor(), new RecognitionSupportCallback() {
                     @Override
                     public void onSupportResult(RecognitionSupport s) {
                         try {
-                            done.accept(new JSONObject()
+                            answer.accept(new JSONObject()
                                     .put("available", true)
                                     .put("installed", new JSONArray(s.getInstalledOnDeviceLanguages()))
                                     .put("pending", new JSONArray(s.getPendingOnDeviceLanguages()))
@@ -124,35 +150,63 @@ final class PhoneSpeech {
                                     .put("online", new JSONArray(s.getOnlineLanguages()))
                                     .toString());
                         } catch (JSONException e) {
-                            done.accept("{\"available\":true}");
+                            answer.accept("{\"available\":true}");
                         }
-                        r.destroy();
                     }
 
                     @Override
                     public void onError(int error) {
-                        done.accept("{\"available\":true,\"error\":" + error + "}");
-                        r.destroy();
+                        answer.accept("{\"available\":true,\"error\":" + error + "}");
                     }
                 });
             } catch (RuntimeException e) {
-                done.accept("{\"available\":true,\"error\":-1}");
-                r.destroy();
+                answer.accept("{\"available\":true,\"error\":-1}");
             }
         });
     }
 
-    /** Asks Android to download the language for offline speech (it shows its own notice). */
-    void download(String lang) {
+    /**
+     * Asks Android once to download the language for offline speech (it shows its own notice).
+     * done gets {"state":"done|scheduled|started|busy|error|unavailable","code":n}.
+     */
+    void download(String lang, Consumer<String> done) {
         main.post(() -> {
-            if (!available(context)) return;
+            if (!available(context)) {
+                done.accept("{\"state\":\"unavailable\"}");
+                return;
+            }
+            if (downloader != null) {
+                done.accept("{\"state\":\"busy\"}");
+                return;
+            }
             SpeechRecognizer r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context);
+            downloader = r;
+            boolean[] answered = {false};
+            Consumer<String> answer = (json) -> main.post(() -> {
+                if (answered[0]) return;
+                answered[0] = true;
+                if (downloader == r) downloader = null;
+                try { r.destroy(); } catch (RuntimeException ignored) {}
+                done.accept(json);
+            });
             try {
-                r.triggerModelDownload(baseIntent(lang));
+                if (Build.VERSION.SDK_INT >= 34) {
+                    r.triggerModelDownload(baseIntent(lang), context.getMainExecutor(), new ModelDownloadListener() {
+                        @Override public void onProgress(int completedPercent) {}
+                        @Override public void onSuccess() { answer.accept("{\"state\":\"done\"}"); }
+                        @Override public void onScheduled() { answer.accept("{\"state\":\"scheduled\"}"); }
+                        @Override public void onError(int error) { answer.accept("{\"state\":\"error\",\"code\":" + error + "}"); }
+                    });
+                    // The download goes on in the phone's speech service; stop listening after 2 minutes.
+                    main.postDelayed(() -> answer.accept("{\"state\":\"started\"}"), 120000);
+                } else {
+                    r.triggerModelDownload(baseIntent(lang));
+                    main.postDelayed(() -> answer.accept("{\"state\":\"started\"}"), 5000);
+                }
             } catch (RuntimeException e) {
                 Log.w(TAG, "download", e);
+                answer.accept("{\"state\":\"error\",\"code\":-1}");
             }
-            main.postDelayed(r::destroy, 5000);
         });
     }
 

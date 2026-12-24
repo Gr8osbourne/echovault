@@ -45,7 +45,7 @@ final class NativeBridge {
     private int speechId = -1;
     private boolean speechEnded = true;
     // Live text: ask Android 14+ to follow Malay and English in one note, unless the recognizer refused it.
-    private boolean speechMix = true;
+    private boolean speechMix = false;
     private boolean speechMixRefused = false;
     private boolean speechMixedNow = false;
     private String speechLang = "";
@@ -143,8 +143,8 @@ final class NativeBridge {
 
     /** Asks Android to download a language for the phone's on-device speech. */
     @JavascriptInterface
-    public void phoneSpeechDownload(String lang) {
-        phoneSpeech().download(lang == null || lang.isEmpty() ? "ms-MY" : lang);
+    public void phoneSpeechDownload(int id, String lang) {
+        phoneSpeech().download(lang == null || lang.isEmpty() ? "ms-MY" : lang, (json) -> phoneSpeechReply(id, json));
     }
 
     /** Writes out one recording (base64 audio); answered through __evPhoneSpeechReply. */
