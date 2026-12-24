@@ -528,6 +528,14 @@
             class="w-full px-3 py-2 rounded-full text-sm font-medium border bg-ev-surface hover:bg-ev-surfaceHover border-ev-border text-ev-text transition disabled:opacity-60"
           >Download for offline use</button>
         </div>
+        <p class="text-[11px] uppercase tracking-wider text-ev-muted pt-3">Names and words I've fixed</p>
+        <div id="correctionsList" class="space-y-1"></div>
+        <div class="flex gap-1.5 items-center">
+          <input id="correctionFrom" type="text" placeholder="Heard as" autocomplete="off" class="w-24 min-w-0 px-2 py-2 rounded-lg text-sm bg-ev-surface border border-ev-border text-ev-text">
+          <input id="correctionTo" type="text" placeholder="Write it as" autocomplete="off" class="flex-1 min-w-0 px-2 py-2 rounded-lg text-sm bg-ev-surface border border-ev-border text-ev-text">
+          <select id="correctionKind" class="px-2 py-2 rounded-lg text-sm bg-ev-surface border border-ev-border text-ev-text"><option value="person">Person</option><option value="place">Place</option><option value="tag">Tag</option><option value="">Word</option></select>
+          <button id="correctionAddBtn" type="button" class="px-3 py-2 rounded-lg text-sm bg-ev-surface border border-ev-border text-ev-text">Add</button>
+        </div>
         <label class="block text-xs text-ev-muted pt-1">Language you speak</label>
         <select
           id="speechLangSelect"
@@ -1006,10 +1014,73 @@
         'begini', 'camtu', 'camni', 'situ', 'sini', 'sana', 'tadi', 'tu', 'ni'
       ]);
       // Malay particles stuck on a word: "meetinglah" -> "meeting", "bolehkah" -> "boleh".
+      // Words that only look like word + particle.
+      const NOT_PARTICLE = new Set(['sekolah', 'masalah', 'salah', 'telah', 'ialah', 'adalah', 'jumlah', 'sebelah', 'belah',
+        'kalah', 'galah', 'lelah', 'allah', 'olah', 'kelah', 'wilayah', 'langkah', 'nikah', 'mekah', 'berkah', 'sedekah',
+        'nafkah', 'perintah', 'fatah', 'kuliah', 'ibadah', 'madrasah', 'musyawarah', 'tafsirlah', 'pecah', 'sikah']);
       function stripParticle(w) {
-        const m = /^(.{3,}?)(lah|kah|tah)$/.exec(w);
-        return m ? m[1] : w;
+        if (NOT_PARTICLE.has(w)) return w;
+        const m = /^(.{4,}?)(lah|kah|tah)$/.exec(w);
+        return m && !NOT_PARTICLE.has(w) ? m[1] : w;
       }
+      /* ----- Fixes the person made (v0.48) -----
+       * A name, place or word fixed on a note (Adira -> Adeera, a person) is kept in
+       * echovault_corrections and used on every note written out after: in Gemini's instructions,
+       * in the text, and in the people, places and tags. Settings > Names and words I've fixed. */
+      const CORRECTIONS_KEY = 'echovault_corrections';
+      function loadCorrections() {
+        try {
+          const list = JSON.parse(localStorage.getItem(CORRECTIONS_KEY) || '[]');
+          return Array.isArray(list) ? list.filter((c) => c && c.to) : [];
+        } catch (_) { return []; }
+      }
+      function saveCorrections(list) {
+        try { localStorage.setItem(CORRECTIONS_KEY, JSON.stringify(list.slice(-200))); } catch (_) {}
+      }
+      function rememberCorrection(from, to, kind) {
+        from = String(from || '').trim(); to = String(to || '').trim();
+        if (!to) return;
+        const list = loadCorrections().filter((c) => c.from.toLowerCase() !== (from || to).toLowerCase() && !(c.to.toLowerCase() === to.toLowerCase() && c.from.toLowerCase() === to.toLowerCase()));
+        list.push({ from: from || to, to, kind: kind || '' });
+        saveCorrections(list);
+      }
+      const wordRe = (w) => new RegExp(`(^|[^\\p{L}\\p{N}])(${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(?=$|[^\\p{L}\\p{N}])`, 'giu');
+      const hasWords = (text, w) => !!w && wordRe(w).test(String(text || ''));
+      const replaceWords = (text, from, to) => String(text || '').replace(wordRe(from), (m, pre) => pre + to);
+      // Spelling first, then where each fixed name belongs (person, place or tag).
+      function applyCorrections(mem, list = loadCorrections()) {
+        if (!list.length || !mem) return false;
+        const ents = mem.entities = mem.entities || { places: [], times: [], contacts: [], keywords: [] };
+        const before = JSON.stringify([mem.transcript, ents.places, ents.contacts, ents.keywords]);
+        for (const c of list) {
+          if (c.from && c.from.toLowerCase() !== c.to.toLowerCase()) {
+            if (mem.transcript && mem.transcript !== QUEUED_PLACEHOLDER) mem.transcript = replaceWords(mem.transcript, c.from, c.to);
+            for (const k of ['places', 'contacts', 'keywords']) ents[k] = (ents[k] || []).map((x) => replaceWords(x, c.from, c.to));
+          }
+        }
+        for (const c of list) {
+          if (!c.kind || !hasWords(mem.transcript, c.to)) continue;
+          const key = c.kind === 'person' ? 'contacts' : c.kind === 'place' ? 'places' : 'keywords';
+          const same = (x) => String(x).toLowerCase() === c.to.toLowerCase();
+          for (const k of ['places', 'contacts', 'keywords']) if (k !== key) ents[k] = (ents[k] || []).filter((x) => !same(x));
+          // "sekolah Adeera" isn't a place to go once Adeera is a person.
+          if (c.kind === 'person') ents.places = (ents.places || []).filter((p) => same(p) || !hasWords(p, c.to) || (mem.userPlaces || []).includes(p));
+          if (!(ents[key] || []).some(same)) ents[key] = [...(ents[key] || []), c.kind === 'tag' ? c.to.toLowerCase() : c.to];
+        }
+        dropTagsThatAreNames(ents);
+        for (const k of ['places', 'contacts', 'keywords']) ents[k] = dedupeClean(ents[k] || []);
+        return JSON.stringify([mem.transcript, ents.places, ents.contacts, ents.keywords]) !== before;
+      }
+      // A tag that is just a word of a place or a person's name (#indah for Indah Persona) goes.
+      function dropTagsThatAreNames(ents) {
+        const nameWords = new Set([...(ents.places || []), ...(ents.contacts || [])].join(' ').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+        const names = new Set([...(ents.places || []), ...(ents.contacts || [])].map((x) => x.toLowerCase()));
+        ents.keywords = (ents.keywords || []).filter((k) => {
+          const parts = String(k).toLowerCase().split(/\s+/);
+          return !names.has(String(k).toLowerCase()) && !parts.every((w) => nameWords.has(w));
+        });
+      }
+
       // People already named in other notes ("Aina"), found again in lowercase live text, where
       // only a capital letter after "with" or "dengan" used to mark a person. Filled by
       // refreshMemoriesFromDb.
@@ -1021,6 +1092,9 @@
             const k = String(c).toLowerCase().trim();
             if (/^[a-z][a-z' -]{2,30}$/.test(k) && !STOPWORDS.has(k) && !TAG_FILLER.has(k)) next.set(k, String(c).trim());
           }
+        }
+        for (const c of (typeof loadCorrections === 'function' ? loadCorrections() : [])) {
+          if (c.kind === 'person' && /^[\p{L}' -]{3,30}$/u.test(c.to)) next.set(c.to.toLowerCase(), c.to);
         }
         KNOWN_PEOPLE = next;
       }
@@ -2355,6 +2429,7 @@
         await tellWritten(mem);
       }
       async function saveAndAct(mem, opts) {
+        applyCorrections(mem);
         const change = findChange(mem);
         mem.changeSeen = true; // writing it out again doesn't move anything twice
         if (!change) {
@@ -3824,7 +3899,7 @@
         // Entity pills
         const tagsRow = document.createElement('div');
         tagsRow.className = 'flex flex-wrap gap-1.5';
-        (ents.places || []).forEach((p) => tagsRow.appendChild(makeTagPill(`📍 ${p}`, 'bg-ev-cyan/15 text-ev-cyan', () => openRecallDrawer(p, `Place: ${p}`))));
+        (ents.places || []).forEach((p) => tagsRow.appendChild(makeTagPill(`📍 ${p}`, 'bg-ev-cyan/15 text-ev-cyan', () => openChipEditor(memory.id, 'place', p))));
         const moved = memory.movedFrom;
         if (moved) {
           tagsRow.appendChild(makeTagPill(`↪ ${moved.kind === 'cancel' ? 'Cancelled' : movedFromText(memory).replace(/^m/, 'M')} · Undo`, 'bg-ev-green/15 text-ev-green', () => openChangeResult(memory.id)));
@@ -3862,8 +3937,8 @@
         } else if (memory.reminderOff && canSetPhoneReminders() && !memory.doneAt) {
           tagsRow.appendChild(makeTagPill('🔕 Reminder off', 'bg-ev-bg text-ev-muted', () => openReminderMenu(memory.id)));
         }
-        (ents.contacts || []).forEach((c) => tagsRow.appendChild(makeTagPill(`👤 ${c}`, 'bg-ev-amber/10 text-ev-amber', () => openRecallDrawer(c, `Contact: ${c}`))));
-        (ents.keywords || []).forEach((k) => tagsRow.appendChild(makeTagPill(`#${k}`, 'bg-ev-purple/15 text-ev-purple', () => openRecallDrawer(k, `Topic: #${k}`))));
+        (ents.contacts || []).forEach((c) => tagsRow.appendChild(makeTagPill(`👤 ${c}`, 'bg-ev-amber/10 text-ev-amber', () => openChipEditor(memory.id, 'person', c))));
+        (ents.keywords || []).forEach((k) => tagsRow.appendChild(makeTagPill(`#${k}`, 'bg-ev-purple/15 text-ev-purple', () => openChipEditor(memory.id, 'tag', k))));
         if (tagsRow.childElementCount > 0) card.appendChild(tagsRow);
 
         // v0.12 lighter card: Play, one main button (Add reminder when there's a time, else
@@ -3915,6 +3990,10 @@
         addMenuItem('💬 Share on WhatsApp', async () => { await boostMemoryWarmth(memory.id); openWhatsApp(memory.transcript); });
         if (hasTime && phone) addMenuItem('📅 Add to calendar', () => downloadIcsReminder(ents.times[0], memory.transcript.slice(0, 80) || 'EchoVault Reminder', memory.transcript));
         if (hasPlace) addMenuItem('🧭 Navigate with…', () => chooseNavApp(ents.places[0]));
+        if (memory.transcriptionTier !== 'queued') {
+          addMenuItem('✏️ Edit text', () => openTextEditor(memory.id));
+          addMenuItem('➕ Add a person, place or tag', () => openChipEditor(memory.id, null, ''));
+        }
         addMenuItem('✏️ Edit place and time', async () => { await boostMemoryWarmth(memory.id); openActionToast(memory); });
         if (window.EchoVaultNative && window.EchoVaultNative.setReviewNotes && !hasTime && !memory.doneAt && memory.transcriptionTier !== 'queued') {
           addMenuItem(memory.keepOnly ? '🔁 Bring back in weekly review' : '📌 Just keep it', async () => {
@@ -5579,6 +5658,14 @@
           `3. event: if the note mentions something happening at a time or a reminder, the main one: a title of at most 6 words that says what it is for, in the language spoken, with no day or time in it (for example "Jumpa Ali pasal quotation"), its start as local date and time "YYYY-MM-DDTHH:MM", and its place if any. The note was recorded on ${weekday} ${localIso} (${zone}); work out words like "tomorrow", "esok", "Friday" or "in 10 minutes" from that. Between midnight and 4 AM, people say "tomorrow" for the day that has just started, so a note at 00:30 on Wednesday about "tomorrow at 7 PM" means Wednesday 19:00. A time with no am/pm said is usually daytime (3 means 3 PM, 9 means 9 AM). If only a day is said with no time of day ("Isnin depan", "on Friday"), start is that day at 00:00 and time_said is false; otherwise time_said is true. For "before" or "sebelum" a day, start is still the day named, not the day before. If neither a day nor a time is mentioned, give an empty title and start.`,
           'Numbers: write each number exactly as said. In Malay, "tiga" is 3 and "tiga puluh" is 30, "sepuluh" is 10, "lima belas" is 15, "dua puluh" is 20, "setengah jam" is half an hour. So "dalam masa tiga minit" is "dalam masa 3 minit", never 30. Listen for "puluh" before writing a multiple of ten. For "in N minutes", "lagi N minit" or "N minit lagi", the start is the recording time plus N minutes.',
           '4. language: "ms", "en" or "mixed".',
+          '5. people: the names of people mentioned, each as one name with normal capitals (for example "Aina", "Encik Ahmad"). Not places. Empty list if none.',
+          '6. topics: up to 4 short topics of the note, each a whole word or two in the language spoken (for example "meeting", "baju sekolah", "family day"). Never a cut-off word, a person or a place. Empty list if none.',
+          ...(() => {
+            const known = loadCorrections().filter((c) => c.kind || c.from.toLowerCase() !== c.to.toLowerCase()).slice(-40);
+            if (!known.length) return [];
+            return ['This person has corrected these names and words before; write them this way: ' + known.map((c) =>
+              `"${c.to}"${c.kind ? ` (${c.kind === 'tag' ? 'a topic' : `a ${c.kind}`})` : ''}${c.from.toLowerCase() !== c.to.toLowerCase() ? `, which may sound like "${c.from}"` : ''}`).join('; ') + '.'];
+          })(),
           'If nothing is said, give an empty transcript.'
         ].join('\n');
         const body = {
@@ -5596,6 +5683,8 @@
                 transcript: { type: 'STRING' },
                 language: { type: 'STRING' },
                 places: { type: 'ARRAY', items: { type: 'STRING' } },
+                people: { type: 'ARRAY', items: { type: 'STRING' } },
+                topics: { type: 'ARRAY', items: { type: 'STRING' } },
                 event: {
                   type: 'OBJECT',
                   properties: { title: { type: 'STRING' }, start: { type: 'STRING' }, time_said: { type: 'BOOLEAN' }, place: { type: 'STRING' } },
@@ -5686,6 +5775,8 @@
           transcript: String(out.transcript || '').replace(/\s+/g, ' ').trim(),
           language: String(out.language || ''),
           places: Array.isArray(out.places) ? out.places.map((x) => String(x).trim()).filter(Boolean).slice(0, 6) : [],
+          people: Array.isArray(out.people) ? out.people.map((x) => String(x).trim()).filter(Boolean).slice(0, 8) : [],
+          topics: Array.isArray(out.topics) ? out.topics.map((x) => String(x).replace(/^#/, '').trim().toLowerCase()).filter((x) => x.length >= 3 && x.split(/\s+/).length <= 3).slice(0, 4) : [],
           event: out.event && typeof out.event === 'object' ? out.event : null
         };
       }
@@ -5711,7 +5802,14 @@
         const ents = extractEntities(g.transcript);
         // Gemini's places first; drop a phrase-parser place that is only part of one ("Valley").
         const gp = dedupeClean(g.places.filter((p) => !originOnlyPlace(g.transcript, p)));
-        ents.places = dedupeClean([...gp, ...ents.places.filter((p) => !gp.some((q) => q.toLowerCase().includes(p.toLowerCase())))]);
+        // Gemini's people first; a "place" that is only a name Gemini calls a person goes.
+        const gPeople = dedupeClean((g.people || []).filter((n) => !gp.some((p) => p.toLowerCase() === n.toLowerCase())));
+        ents.contacts = dedupeClean([...gPeople, ...(ents.contacts || [])]);
+        ents.places = dedupeClean([...gp, ...ents.places.filter((p) => !gp.some((q) => q.toLowerCase().includes(p.toLowerCase()))
+          && !ents.contacts.some((c) => hasWords(p, c)))]);
+        // Gemini's own topics over words picked from the text ("#seko", "#indah #persona").
+        if ((g.topics || []).length) ents.keywords = dedupeClean(g.topics);
+        dropTagsThatAreNames(ents);
         const ev = g.event || {};
         const at = parseLocalIsoMinute(/^\d{4}-\d{2}-\d{2}$/.test(ev.start || '') ? `${ev.start}T00:00` : ev.start);
         // A time picked by hand (the offline reminder picker, or the time chip) stays as picked.
@@ -6721,6 +6819,199 @@
       // No key yet: ask for one first, since nothing else writes notes out.
       if (GEMINI_ONLY && !geminiKey() && !IN_BACKGROUND) setTimeout(() => { if (!geminiKey() && !document.getElementById('geminiSettings') && !document.getElementById('keySetup')) openKeySetup(); }, 800);
 
+      /* ----- Fix a note's people, places, tags and text (v0.48) ----- */
+      const CHIP_KEY = { person: 'contacts', place: 'places', tag: 'keywords' };
+      async function afterNoteEdit(mem) {
+        mem.entitiesEdited = true;
+        await dbApi.put(mem);
+        rememberPeople(state.memories);
+        await refreshMemoriesFromDb();
+        rebuildAllGraphLinks().catch(() => {});
+      }
+      async function openChipEditor(id, kind, value) {
+        const mem = await dbApi.get(id);
+        if (!mem) return;
+        document.getElementById('chipEditor')?.remove();
+        const wrap = document.createElement('div');
+        wrap.id = 'chipEditor';
+        wrap.className = 'ev-modal fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
+        const typeBtn = (k, label) => `<button type="button" data-kind="${k}" class="kind-btn flex-1 px-2 py-2 rounded-lg text-sm border">${label}</button>`;
+        wrap.innerHTML = `
+          <div class="w-full max-w-sm rounded-2xl bg-ev-surface border border-ev-border p-4 space-y-3 text-sm text-ev-text">
+            <p class="font-semibold">${value ? 'Fix this' : 'Add a person, place or tag'}</p>
+            ${value ? `<div class="flex gap-2"><button type="button" data-act="search" class="flex-1 px-3 py-2 rounded-lg bg-ev-bg border border-ev-border text-xs">🔎 Notes with it</button>${kind === 'place' ? '<button type="button" data-act="nav" class="flex-1 px-3 py-2 rounded-lg bg-ev-bg border border-ev-border text-xs">🧭 Navigate</button>' : ''}</div>` : ''}
+            <label class="block text-xs text-ev-muted">Name or word
+              <input data-f="name" type="text" value="${escapeHtml(value || '')}" autocomplete="off" class="mt-1 w-full px-3 py-2 rounded-lg bg-ev-bg border border-ev-border text-ev-text">
+            </label>
+            <div><p class="text-xs text-ev-muted mb-1">It is a</p><div class="flex gap-1.5">${typeBtn('person', '👤 Person')}${typeBtn('place', '📍 Place')}${typeBtn('tag', '# Tag')}</div></div>
+            <label class="flex items-center gap-2 text-xs ${value ? '' : 'hidden'}"><input data-f="text" type="checkbox" checked> Fix the spelling in the note's text too</label>
+            <label class="flex items-center gap-2 text-xs"><input data-f="remember" type="checkbox" checked> Remember this for new notes</label>
+            <div class="flex gap-2 pt-1">
+              ${value ? '<button type="button" data-act="delete" class="px-3 py-2 rounded-lg text-ev-coral border border-ev-coral/30">Remove</button>' : ''}
+              <button type="button" data-act="cancel" class="flex-1 py-2 rounded-lg bg-ev-bg border border-ev-border">Cancel</button>
+              <button type="button" data-act="save" class="flex-1 py-2 rounded-lg bg-ev-emerald text-ev-bg font-semibold">Save</button>
+            </div>
+          </div>`;
+        document.body.appendChild(wrap);
+        let pick = kind || 'person';
+        const paint = () => wrap.querySelectorAll('.kind-btn').forEach((b) => {
+          const on = b.dataset.kind === pick;
+          b.className = `kind-btn flex-1 px-2 py-2 rounded-lg text-sm border ${on ? 'bg-ev-secondaryContainer text-ev-onSecondaryContainer border-transparent' : 'bg-ev-bg border-ev-border text-ev-muted'}`;
+        });
+        paint();
+        wrap.addEventListener('click', async (e) => {
+          if (e.target === wrap) return wrap.remove();
+          const k = e.target.closest('[data-kind]');
+          if (k) { pick = k.dataset.kind; return paint(); }
+          const a = e.target.closest('[data-act]');
+          if (!a) return;
+          const act = a.dataset.act;
+          if (act === 'cancel') return wrap.remove();
+          if (act === 'search') { wrap.remove(); return openRecallDrawer(value, `${kind === 'place' ? 'Place' : kind === 'person' ? 'Contact' : 'Topic'}: ${value}`); }
+          if (act === 'nav') { wrap.remove(); return navigateTo(value); }
+          const fresh = await dbApi.get(id);
+          if (!fresh) return wrap.remove();
+          const ents = fresh.entities = fresh.entities || { places: [], times: [], contacts: [], keywords: [] };
+          const same = (x, y) => String(x).toLowerCase() === String(y).toLowerCase();
+          if (value && kind) ents[CHIP_KEY[kind]] = (ents[CHIP_KEY[kind]] || []).filter((x) => !same(x, value));
+          let name = wrap.querySelector('[data-f="name"]').value.trim().replace(/^#/, '');
+          if (act === 'delete') name = '';
+          if (act === 'save' && !name) return showNotice('Type a name or word, or tap Remove.', 3000);
+          if (name) {
+            const key = CHIP_KEY[pick];
+            for (const kk of Object.values(CHIP_KEY)) ents[kk] = (ents[kk] || []).filter((x) => !same(x, name));
+            ents[key] = [...(ents[key] || []), pick === 'tag' ? name.toLowerCase() : name];
+            if (pick === 'place') fresh.userPlaces = dedupeClean([...(fresh.userPlaces || []), name]);
+            // "sekolah Adira" -> "Adeera": only the word that was misheard changes in the text.
+            const fix = value && !same(value, name) ? renamePair(value, name) : null;
+            if (fix && wrap.querySelector('[data-f="text"]').checked) {
+              fresh.transcript = replaceWords(fresh.transcript, fix[0], fix[1]);
+              for (const kk of Object.values(CHIP_KEY)) ents[kk] = (ents[kk] || []).map((x) => replaceWords(x, fix[0], fix[1]));
+            }
+            if (wrap.querySelector('[data-f="remember"]').checked) rememberCorrection(fix ? fix[0] : (value || name), name, pick);
+          }
+          for (const kk of Object.values(CHIP_KEY)) ents[kk] = dedupeClean(ents[kk] || []);
+          wrap.remove();
+          await afterNoteEdit(fresh);
+          showNotice(!name ? `Removed ${value}.` : value && !same(value, name) ? `${value} is now ${name}.` : `Saved ${name}.`, 3000);
+        });
+      }
+      function editDistance(a, b) {
+        a = a.toLowerCase(); b = b.toLowerCase();
+        const row = Array.from({ length: b.length + 1 }, (_, j) => j);
+        for (let i = 1; i <= a.length; i++) {
+          let diag = row[0]; row[0] = i;
+          for (let j = 1; j <= b.length; j++) { const keep = row[j]; row[j] = Math.min(row[j] + 1, row[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1)); diag = keep; }
+        }
+        return row[b.length];
+      }
+      // What to change in the text when a chip is renamed: the whole name when it has the same
+      // number of words, else the one old word closest to the new name ("sekolah Adira" -> Adeera
+      // changes Adira). Null when nothing is close enough to be the same word.
+      function renamePair(oldName, newName) {
+        const ow = oldName.trim().split(/\s+/);
+        const nw = newName.trim().split(/\s+/);
+        if (ow.length === nw.length) return [oldName.trim(), newName.trim()];
+        if (nw.length !== 1) return null;
+        let best = null;
+        for (const w of ow) {
+          const d = editDistance(w, newName) / Math.max(w.length, newName.length);
+          if (d <= 0.5 && (!best || d < best[1])) best = [w, d];
+        }
+        return best ? [best[0], newName.trim()] : null;
+      }
+      // Changed words, when the same number of words is kept (a spelling fix): [[old, new], ...].
+      function changedWords(a, b) {
+        const wa = String(a || '').split(/\s+/).filter(Boolean);
+        const wb = String(b || '').split(/\s+/).filter(Boolean);
+        if (wa.length !== wb.length) return [];
+        const strip = (w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+        const out = [];
+        wa.forEach((w, i) => {
+          const x = strip(w); const y = strip(wb[i]);
+          if (x && y && x !== y && !out.some(([o]) => o === x)) out.push([x, y]);
+        });
+        return out.slice(0, 5);
+      }
+      async function openTextEditor(id) {
+        const mem = await dbApi.get(id);
+        if (!mem) return;
+        document.getElementById('textEditor')?.remove();
+        const wrap = document.createElement('div');
+        wrap.id = 'textEditor';
+        wrap.className = 'ev-modal fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
+        wrap.innerHTML = `
+          <div class="w-full max-w-sm rounded-2xl bg-ev-surface border border-ev-border p-4 space-y-3 text-sm text-ev-text">
+            <p class="font-semibold">Edit the note</p>
+            <textarea data-f="text" rows="5" class="w-full px-3 py-2 rounded-lg bg-ev-bg border border-ev-border text-ev-text">${escapeHtml(mem.transcript || '')}</textarea>
+            <label class="flex items-center gap-2 text-xs"><input data-f="chips" type="checkbox" checked> Fix the same words in its people, places and tags</label>
+            <label class="flex items-center gap-2 text-xs"><input data-f="remember" type="checkbox" checked> Remember spelling fixes for new notes</label>
+            <div class="flex gap-2 pt-1">
+              <button type="button" data-act="cancel" class="flex-1 py-2 rounded-lg bg-ev-bg border border-ev-border">Cancel</button>
+              <button type="button" data-act="save" class="flex-1 py-2 rounded-lg bg-ev-emerald text-ev-bg font-semibold">Save</button>
+            </div>
+          </div>`;
+        document.body.appendChild(wrap);
+        wrap.addEventListener('click', async (e) => {
+          if (e.target === wrap) return wrap.remove();
+          const a = e.target.closest('[data-act]');
+          if (!a) return;
+          if (a.dataset.act === 'cancel') return wrap.remove();
+          const text = wrap.querySelector('[data-f="text"]').value.replace(/\s+/g, ' ').trim();
+          if (!text) return showNotice('The note needs some text.', 3000);
+          const fresh = await dbApi.get(id);
+          if (!fresh) return wrap.remove();
+          const pairs = changedWords(fresh.transcript, text);
+          const ents = fresh.entities = fresh.entities || { places: [], times: [], contacts: [], keywords: [] };
+          if (wrap.querySelector('[data-f="chips"]').checked) {
+            for (const [o, n] of pairs) for (const kk of Object.values(CHIP_KEY)) ents[kk] = (ents[kk] || []).map((x) => replaceWords(x, o, n));
+          }
+          if (wrap.querySelector('[data-f="remember"]').checked) {
+            for (const [o, n] of pairs) {
+              const kind = Object.entries(CHIP_KEY).find(([, kk]) => (ents[kk] || []).some((x) => x.toLowerCase() === n.toLowerCase()));
+              rememberCorrection(o, n, kind ? kind[0] : '');
+            }
+          }
+          fresh.transcript = text;
+          fresh.textEdited = true;
+          wrap.remove();
+          await afterNoteEdit(fresh);
+          showNotice(pairs.length ? `Saved. ${pairs.map(([o, n]) => `${o} → ${n}`).join(', ')}.` : 'Saved.', 3500);
+        });
+      }
+      // Settings > Names and words I've fixed.
+      function renderCorrections() {
+        const box = document.getElementById('correctionsList');
+        if (!box) return;
+        const list = loadCorrections();
+        const kindLabel = { person: '👤 person', place: '📍 place', tag: '# tag' };
+        box.innerHTML = list.length ? list.map((c, i) => `<div class="flex items-center gap-2 text-xs text-ev-text">
+            <span class="flex-1 min-w-0">${c.from.toLowerCase() !== c.to.toLowerCase() ? `${escapeHtml(c.from)} → ` : ''}<b>${escapeHtml(c.to)}</b>${c.kind ? ` · ${kindLabel[c.kind] || ''}` : ''}</span>
+            <button type="button" data-del="${i}" class="px-2 py-1 rounded text-ev-coral" aria-label="Forget ${escapeHtml(c.to)}">✕</button></div>`).join('')
+          : '<p class="text-xs text-ev-muted">Nothing yet. Tap a name, place or tag on a note to fix it.</p>';
+      }
+      document.getElementById('correctionsList')?.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-del]');
+        if (!b) return;
+        const list = loadCorrections();
+        list.splice(Number(b.dataset.del), 1);
+        saveCorrections(list);
+        rememberPeople(state.memories);
+        renderCorrections();
+      });
+      document.getElementById('correctionAddBtn')?.addEventListener('click', () => {
+        const from = document.getElementById('correctionFrom').value.trim();
+        const to = document.getElementById('correctionTo').value.trim();
+        const kind = document.getElementById('correctionKind').value;
+        if (!to) return showNotice('Type how it should be written.', 3000);
+        rememberCorrection(from || to, to, kind);
+        document.getElementById('correctionFrom').value = '';
+        document.getElementById('correctionTo').value = '';
+        rememberPeople(state.memories);
+        renderCorrections();
+      });
+      document.getElementById('openSettingsBtn')?.addEventListener('click', renderCorrections);
+      renderCorrections();
       // Settings > Writes out recordings, and whether the phone has Malay for its own speech (v0.39).
       (function setUpPhoneSpeech() {
         const N = window.EchoVaultNative;
@@ -6831,11 +7122,14 @@
         return file.lastModified || Date.now();
       }
 
+      // Recordings being brought in right now: a second import of the same file while the first is
+      // still saving can't read it from the database yet, so it is skipped here (no double notes).
+      const importingKeys = new Set();
       async function importAudioFiles(fileList, { fromWidget = false } = {}) {
         const files = Array.from(fileList || []);
         if (!files.length) return 0;
         const all = await dbApi.getAll();
-        const seen = new Set(all.map((m) => m.importKey).filter(Boolean));
+        const seen = new Set([...all.map((m) => m.importKey).filter(Boolean), ...importingKeys]);
         const added = [];
         let skipped = 0;
         let notAudio = 0;
@@ -6845,6 +7139,8 @@
           const key = `${file.name}|${file.size}`;
           if (seen.has(key)) { skipped++; continue; }
           seen.add(key);
+          importingKeys.add(key);
+          setTimeout(() => importingKeys.delete(key), 60000);
           const createdAt = importedAudioTime(file);
           added.push({
             id: `mem_${createdAt}_${Math.random().toString(36).slice(2, 7)}`,
@@ -7509,7 +7805,7 @@
         for (const mem of all) {
           // Gemini's places came from the audio itself; keep them and only re-read the rest.
           const geminiPlaces = /^gemini /.test(mem.transcribedBy || '') ? ((mem.entities || {}).places || []) : [];
-          const reread = rereadEntities(mem);
+          const reread = !mem.entitiesEdited && rereadEntities(mem);
           if (reread && geminiPlaces.length) {
             mem.entities.places = dedupeClean([...geminiPlaces.filter((p) => !originOnlyPlace(mem.transcript, p)), ...mem.entities.places]);
           }
