@@ -528,7 +528,7 @@
             class="w-full px-3 py-2 rounded-full text-sm font-medium border bg-ev-surface hover:bg-ev-surfaceHover border-ev-border text-ev-text transition disabled:opacity-60"
           >Download for offline use</button>
         </div>
-        <label class="block text-xs text-ev-muted pt-1">Language for live text</label>
+        <label class="block text-xs text-ev-muted pt-1">Language you speak</label>
         <select
           id="speechLangSelect"
           title="Speech recognition language. Web Speech listens for one language at a time; pick the one you mostly speak."
@@ -3171,6 +3171,12 @@
             el.liveTranscriptLabel.textContent = 'Saving audio for later';
             el.speechApiStatus.textContent = 'Offline';
             el.liveTranscriptText.textContent = 'Recording. It gets written out by the phone\'s model if it\'s downloaded, or by Gemini once you\'re back online.';
+          } else if (GEMINI_ONLY) {
+            el.liveTranscriptLabel.textContent = 'Recording';
+            el.speechApiStatus.textContent = isOfflineNow() ? 'Offline' : '';
+            el.liveTranscriptText.textContent = isOfflineNow()
+              ? "Recording. You're offline, so Gemini writes it out once you're back online."
+              : 'Recording. Gemini writes it out when you stop.';
           } else if (state.captureMode === 'queued') {
             el.liveTranscriptLabel.textContent = 'Queued Audio Mode';
             el.speechApiStatus.textContent = 'Whisper deferred';
@@ -5708,12 +5714,15 @@
         ents.places = dedupeClean([...gp, ...ents.places.filter((p) => !gp.some((q) => q.toLowerCase().includes(p.toLowerCase())))]);
         const ev = g.event || {};
         const at = parseLocalIsoMinute(/^\d{4}-\d{2}-\d{2}$/.test(ev.start || '') ? `${ev.start}T00:00` : ev.start);
+        // A time picked by hand (the offline reminder picker, or the time chip) stays as picked.
+        const keptTime = mem.timeEdited && mem.eventAt ? mem.eventAt : null;
         delete mem.eventAt;
         delete mem.timeSaid;
         delete mem.eventTitle;
         delete mem.eventTitleOf;
+        if (keptTime) mem.eventAt = keptTime;
         if (at) {
-          mem.eventAt = at.getTime();
+          if (!keptTime) mem.eventAt = at.getTime();
           if (typeof ev.time_said === 'boolean') mem.timeSaid = ev.time_said;
           if (ev.title) {
             mem.eventTitle = String(ev.title).slice(0, 120);
@@ -5946,7 +5955,7 @@
         const $ = (sel) => wrap.querySelector(sel);
         const close = () => { wrap.remove(); syncGeminiButton(); if (!state.isRecording) el.captureStatusText.textContent = captureIdleText(); };
         const save = () => {
-          const k = $('[data-f="key"]').value.trim();
+          const k = $('[data-f="key"]').value.trim().replace(/^["'`\u201c\u201d\u2018\u2019]+|["'`\u201c\u201d\u2018\u2019]+$/g, '').trim();
           if (k) lsSet(GEMINI_KEY_KEY, k);
           const m = $('[data-f="model"]').value.trim();
           lsSet(GEMINI_MODEL_KEY, m && m !== GEMINI_DEFAULT_MODEL ? m : '');
