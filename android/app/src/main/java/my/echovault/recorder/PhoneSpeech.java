@@ -298,7 +298,7 @@ final class PhoneSpeech {
                     return;
                 }
                 if (text.length() > 0 && (error == SpeechRecognizer.ERROR_NO_MATCH
-                        || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == 11 /* ERROR_CANNOT_CHECK_SUPPORT */)) {
+                        || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
                     succeed.run();
                     return;
                 }
@@ -307,6 +307,7 @@ final class PhoneSpeech {
                     case SpeechRecognizer.ERROR_NO_MATCH:
                     case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
                         code = "no-speech"; break;
+                    case 11: // ERROR_CANNOT_CHECK_SUPPORT: the recognizer can't do this here
                     case 12:
                     case 13:
                         code = "language-not-supported"; break;

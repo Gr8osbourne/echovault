@@ -90,7 +90,7 @@ async function open(query, key = 'k') {
 
   inbox = ['EchoVault_2026-12-24_10-15-00.m4a'];
   r = await open('?bg=1', '');
-  check('the phone has no Malay: the note waits for another try', r.last === 'left' && r.notes.filter((m) => m.transcriptionTier === 'queued').length === 1 && speechCalls.length >= 1, [r.last, speechCalls.length]);
+  check('the phone has no Malay: the note waits for the app', r.last === 'app' && r.notes.filter((m) => m.transcriptionTier === 'queued').length === 1 && speechCalls.length >= 1, [r.last, speechCalls.length]);
   console.log(failed ? `${failed} failed` : 'all phone speech tests passed');
   process.exit(failed ? 1 : 0);
 })();

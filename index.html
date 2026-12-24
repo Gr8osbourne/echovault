@@ -5354,7 +5354,10 @@
         return phoneSpeechInfoCache;
       }
       function phoneSpeechAvailable() { return !!phoneSpeechInfo().available; }
-      function phoneSpeechWanted() { return phoneSpeechAvailable() && writerSetting() !== 'phone-model'; }
+      // Set once the phone says it can't do this language here: until the app restarts, notes go
+      // straight to Gemini or the phone's model, and with EchoVault closed they wait for the app.
+      let phoneSpeechRefused = '';
+      function phoneSpeechWanted() { return phoneSpeechAvailable() && writerSetting() !== 'phone-model' && !phoneSpeechRefused; }
       function geminiFirst() { return geminiUsable() && writerSetting() !== 'phone-speech'; }
       function speechMixOn() { return lsGet(SPEECH_MIX_KEY) !== 'off'; }
       function phoneSpeechLang() { return /^ms/i.test(state.speechLang || '') ? 'ms-MY' : 'en-US'; }
@@ -6015,7 +6018,7 @@
                 continue;
               } catch (err) {
                 console.warn('[Phone speech]', err);
-                if (err.stopBatch) phoneSpeechOffForBatch = true;
+                if (err.stopBatch) { phoneSpeechOffForBatch = true; phoneSpeechRefused = err.code; }
                 geminiFailNote = (geminiFailNote ? geminiFailNote + '; ' : '') + String(err.message || err).slice(0, 160);
                 mem.geminiError = geminiFailNote;
                 try { await dbApi.put(mem); } catch (_) {}
