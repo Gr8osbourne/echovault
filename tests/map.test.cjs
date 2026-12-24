@@ -28,6 +28,8 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
   await page.setRequestInterception(true);
   page.on('request', (q) => (q.url().startsWith('http://localhost') || q.url().startsWith('blob:') ? q.continue() : q.abort()));
+  // A saved key, so the Gemini key setup (v0.45) doesn't cover the map.
+  await page.evaluateOnNewDocument(() => { try { localStorage.setItem('echovault_gemini_key', 'AIza' + 'x'.repeat(35)); } catch (_) {} });
   await page.goto(`http://localhost:${server.address().port}/index.html`);
   await sleep(1200);
   const texts = ['Bincang idea kedai kopi', 'Beli hadiah untuk diri sendiri', 'Besok hantar servis kereta', 'Planner, apa nak buat time cuti?', 'Nampak gaya meeting malam ni lepas Isyak kena postpone ke besok pagi',
