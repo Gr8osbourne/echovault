@@ -25,23 +25,36 @@ setTimeout(() => {
   const at0500 = new Date(2026, 11, 25, 5, 0);
   const said = 'Esok pagi kita kena pergi Indah Persona Kelang ambil baju sekolah';
   // Gemini put it on Saturday (the note in his screenshot)
-  is(at0008, said, '12/25 all day', { at: [26, 0, 0], said: false });
-  is(at0008, said, '12/25 9:00', { at: [26, 9, 0], said: true });
-  is(at0008, said, '12/25 9:00', { at: [25, 9, 0], said: true });
+  is(at0008, said, '12/25 8:00', { at: [26, 0, 0], said: false });
+  is(at0008, said, '12/25 8:00', { at: [26, 9, 0], said: true });
+  is(at0008, said, '12/25 8:00', { at: [25, 9, 0], said: true });
   is(at0300, 'Tomorrow at 7 PM call Ali', '12/25 19:00', { at: [26, 19, 0], said: true });
   is(at0008, 'Besok jam 10 pagi jumpa Farid', '12/25 10:00', { at: [26, 10, 0], said: true });
   // Not moved
-  is(at0500, said, '12/26 9:00', { at: [26, 9, 0], said: true });
+  is(at0500, said, '12/26 8:00', { at: [26, 9, 0], said: true });
   is(at0008, 'Esok hari Sabtu pergi Kelang', '12/26 all day', { at: [26, 0, 0], said: false });
   is(at0008, 'Esok 26 hari bulan bayar sewa', '12/26 all day', { at: [26, 0, 0], said: false });
   is(at0008, 'Lusa pergi Kelang', '12/27 all day', { at: [27, 0, 0], said: false });
   is(at0008, 'Malam ni pukul 9 jumpa Ali', '12/25 21:00', { at: [25, 21, 0], said: true });
   is(at0008, said, '12/26 9:00', { at: [26, 9, 0], said: true }, { timeEdited: true });
   // The phone's own parser
-  is(at0008, said, '12/25 9:00');
+  is(at0008, said, '12/25 8:00');
   is(at0300, 'Tomorrow at 7 PM call Ali', '12/25 19:00');
   is(at0008, 'Esok pukul 3 petang meeting', '12/25 15:00');
   is(at0500, 'Esok pukul 3 petang meeting', '12/26 15:00');
+  // A part of the day with no hour: pagi / morning 8 AM, petang / afternoon 2 PM, malam / evening 7 PM
+  const noon = new Date(2026, 11, 24, 12, 0);
+  is(noon, 'Esok petang jumpa Ali kat Mid Valley', '12/25 14:00', { at: [25, 0, 0], said: false });
+  is(noon, 'Esok malam dinner dengan family', '12/25 19:00', { at: [25, 20, 0], said: true });
+  is(noon, 'Tomorrow morning call the bank', '12/25 8:00', { at: [25, 9, 0], said: true });
+  is(noon, 'Esok pagi pukul 10 jumpa boss', '12/25 10:00', { at: [25, 10, 0], said: true });
+  is(noon, 'Isnin depan buat FA', '12/28 all day', { at: [28, 0, 0], said: false });
+  is(noon, 'Esok petang jumpa Ali kat Mid Valley', '12/25 14:00');
+  is(noon, 'Esok malam dinner dengan family', '12/25 19:00');
+  is(noon, 'Tomorrow morning call the bank', '12/25 8:00');
+  is(noon, 'Isnin depan buat FA', '12/28 all day');
+  is(noon, 'Tomorrow night movie with Aina', '12/25 19:00');
+  is(noon, 'Last night was fun, call Ali tomorrow', '12/25 all day');
   console.log(failed ? `${failed} failed` : 'all after-midnight tests passed');
   process.exit(failed ? 1 : 0);
 }, 1300);

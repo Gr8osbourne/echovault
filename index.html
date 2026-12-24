@@ -1201,7 +1201,7 @@
           // "at 3 km", "at 50%"), so this regex is deliberately case-sensitive.
           /\b(?:[Aa]t|AT|[Bb]y|BY)\s+(?:[01]?\d|2[0-3])(?::[0-5]\d)?(?![\d:.%])(?!\s*(?:[A-Z]|(?:km|kg|cm|mm|m|rm|ringgit|percent|peratus|degrees?|darjah|people|persons?|orang|places?|shops?|kedai|minit|minutes?|mins?|hours?|hrs?|jam|hari|days?|weeks?|minggu|bulan|months?|tahun|years?|times?|kali)\b))/g,
           /\b\d{1,2}:\d{2}\s*(?:am|pm)?\b/gi,
-          /\b(?:tomorrow|tonight|today\s+evening|this\s+evening|this\s+afternoon)\b/gi,
+          /\b(?:tomorrow(?:\s+(?:morning|afternoon|evening|night))?|tonight|today\s+evening|this\s+(?:morning|afternoon|evening))\b/gi,
           // Just the day: "on Friday", "by Monday" (not "last Friday" or "every Monday").
           /(?<!\b(?:last|every|each|past)\s)\b(?:(?:on|by)\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+(?:morning|afternoon|evening|night))?\b/gi,
           // Bahasa Melayu
@@ -1734,9 +1734,9 @@
           return target;
         }
 
-        if (txt.includes('morning')) target.setHours(9, 0, 0, 0);
+        if (txt.includes('morning')) target.setHours(8, 0, 0, 0);
         else if (txt.includes('afternoon')) target.setHours(14, 0, 0, 0);
-        else if (txt.includes('evening') || txt.includes('tonight')) target.setHours(19, 0, 0, 0);
+        else if (txt.includes('evening') || /\b(?:tonight|night)\b/.test(txt)) target.setHours(19, 0, 0, 0);
         // A day with no clock ("esok", "Friday") means that day at 7:00 AM: an early-morning
         // reminder. Using "the next hour" here pushed "esok" said at 11 PM past midnight into the
         // day after tomorrow.
@@ -1823,9 +1823,20 @@
       // A day with no time ("Isnin depan buat FA") is an all-day note: it belongs to the whole day
       // until a time is set. It comes first on its day and rings once, at 9:00 that morning.
       const ALL_DAY_RING_HOUR = 9;
-      const CLOCK_RE = /\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s*(?:a\.?m|p\.?m)\b|\b(?:pukul|pkl)\b|\bjam\s+\d|\bat\s+\d{1,2}\b|\bo'?clock\b|\b(?:pagi|petang|malam|tengah ?hari|midnight|noon|morning|afternoon|evening|tonight|breakfast|lunch|dinner|sarapan|subuh|zohor|zuhur|asar|maghrib|isyak?)\b/i;
+      const CLOCK_RE = /\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s*(?:a\.?m|p\.?m)\b|\b(?:pukul|pkl)\b|\bjam\s+\d|\bat\s+\d{1,2}\b|\bo'?clock\b|\b(?:pagi|petang|malam|tengah ?hari|midnight|noon|morning|afternoon|evening|tonight|night|breakfast|lunch|dinner|sarapan|subuh|zohor|zuhur|asar|maghrib|isyak?)\b/i;
       const DAY_RE = /\b(?:b?esok|lusa|hari ini|today|tomorrow|minggu|week|isnin|selasa|rabu|khamis|jumaat|sabtu|ahad|monday|tuesday|wednesday|thursday|friday|saturday|sunday|days?)\b/i;
       function saysClock(text) { return CLOCK_RE.test(numberWordsToDigits(String(text || '').toLowerCase())); }
+      // A part of the day with no hour has a set time: pagi / morning 8 AM, petang / afternoon 2 PM,
+      // malam / evening / tonight 7 PM (his choice, 24 Dec). null when none is said.
+      const EXACT_CLOCK_RE = /\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s*(?:a\.?m|p\.?m|pagi|petang|malam|tengah ?hari|o'?clock)\b|\b(?:pukul|pkl|jam|at)\s*\d/i;
+      function partOfDayHour(text) {
+        const t = numberWordsToDigits(String(text || '').toLowerCase());
+        if (EXACT_CLOCK_RE.test(t)) return null;
+        if (/\b(?:pagi|morning)\b/.test(t)) return 8;
+        if (/\b(?:petang|afternoon)\b/.test(t)) return 14;
+        if (/\b(?:malam|evening|tonight|night)\b/.test(t)) return 19;
+        return null;
+      }
 
       // Gemini has to put some time on a day: midnight, or the start of a working day.
       function geminiDayOnly(mem, at) {
@@ -1887,7 +1898,18 @@
         let relative = false;
         if (mem.timeEdited && mem.eventAt) { at = new Date(mem.eventAt); allDay = Boolean(mem.allDaySet); }
         else if (relativeKind(t) === 'short') { at = parseNaturalTimeToDate(t, made); relative = true; }
-        else if (mem.eventAt) { at = afterMidnightDay(mem, new Date(mem.eventAt)); allDay = geminiDayOnly(mem, at); }
+        else if (mem.eventAt) {
+          at = afterMidnightDay(mem, new Date(mem.eventAt));
+          allDay = geminiDayOnly(mem, at);
+          // "Esok pagi" with no hour: 8 AM, whatever hour (or none) Gemini guessed. With more than one
+          // part of the day ("malam ni ... ke besok pagi"), the one nearest Gemini's hour; none if it gave no hour.
+          const parts = mem.allDaySet || EXACT_CLOCK_RE.test(numberWordsToDigits(String(mem.transcript || '')))
+            ? [] : [...new Set(times.map(partOfDayHour).filter((h) => h !== null))];
+          const gh = at.getHours() + at.getMinutes() / 60;
+          const part = parts.length === 1 ? parts[0]
+            : parts.length > 1 && gh > 0 ? parts.reduce((x, y) => (Math.abs(y - gh) < Math.abs(x - gh) ? y : x)) : null;
+          if (part !== null) { at = new Date(at); at.setHours(part, 0, 0, 0); allDay = false; }
+        }
         else {
           // "in 2 days" and "10am" can be two phrases of one time.
           const clock = saysClock(t) ? '' : times.slice(1).find((x) => saysClock(x) && !DAY_RE.test(x)) || '';
@@ -2293,7 +2315,8 @@
         if (hasDay && ev) {
           out = { at: new Date(ev.at), allDay: ev.allDay };
           if (prayer) { out.at.setHours(prayer[1], prayer[2], 0, 0); out.allDay = false; }
-          // "Ke besok pagi" names no time, and 9:00 would only be a guess: all day, until a time is set.
+          // "Ke besok pagi" is 8 AM (a part of the day has a set time); a day alone is all day, until a time is set.
+          else if (!exact && partOfDayHour(next) !== null) { out.at.setHours(partOfDayHour(next), 0, 0, 0); out.allDay = false; }
           else if (!exact && startOfDay(out.at).getTime() !== startOfDay(old.at).getTime()) out = { at: startOfDay(out.at), allDay: true };
         } else if (!hasDay && (prayer || saysClock(next) || /^\d/.test(next))) {
           // Only a time ("tukar ke pukul 10"): the same day, and the same half of it.
@@ -3560,14 +3583,14 @@
 
       // Change when a note's event is: a date and a time box, or "in 5 minutes" and the like.
       // (v0.8 opened a hidden picker, which the Android app closed before the time could be saved.)
-      // Quick picks for the offline reminder picker: tonight at 8 (if it's not past 7:30) and tomorrow at 9.
+      // Quick picks for the offline reminder picker: tonight at 8 (if it's not past 7:30) and tomorrow at 8 AM.
       function remindChoices() {
         const now = new Date();
         const out = [];
         const tonight = new Date(now); tonight.setHours(20, 0, 0, 0);
         if (tonight.getTime() - now.getTime() > 30 * 60000) out.push({ label: 'Tonight 8 PM', at: tonight.getTime() });
-        const morning = new Date(now); morning.setDate(morning.getDate() + 1); morning.setHours(9, 0, 0, 0);
-        out.push({ label: 'Tomorrow 9 AM', at: morning.getTime() });
+        const morning = new Date(now); morning.setDate(morning.getDate() + 1); morning.setHours(8, 0, 0, 0);
+        out.push({ label: 'Tomorrow 8 AM', at: morning.getTime() });
         return out;
       }
       async function openTimeEditor(id, { remind = false } = {}) {
@@ -5672,7 +5695,7 @@
           'This is a short voice note from a person in Malaysia. They may speak Malay, English, or both mixed together.',
           '1. transcript: write exactly what is said, word for word, in the language each part was spoken. Do not translate, summarise or add anything. Leave out filler sounds like "uh" and "erm". Use normal punctuation and capitals.',
           '2. places: every place where something happens or that someone goes to: venues, buildings, schools, areas or cities, each as one full name with normal capitals (for example "Mid Valley", "Bangsar South", "KLCC", "SMK Sri Aman"). Leave out where a person is from ("I am from Malaysia") and a country on its own ("I am in Malaysia"). Empty list if none.',
-          `3. event: if the note mentions something happening at a time or a reminder, the main one: a title of at most 6 words that says what it is for, in the language spoken, with no day or time in it (for example "Jumpa Ali pasal quotation"), its start as local date and time "YYYY-MM-DDTHH:MM", and its place if any. The note was recorded on ${weekday} ${localIso} (${zone}); work out words like "tomorrow", "esok", "Friday" or "in 10 minutes" from that. Between midnight and 4 AM, people say "tomorrow" for the day that has just started, so a note at 00:30 on Wednesday about "tomorrow at 7 PM" means Wednesday 19:00. A time with no am/pm said is usually daytime (3 means 3 PM, 9 means 9 AM). If only a day is said with no time of day ("Isnin depan", "on Friday"), start is that day at 00:00 and time_said is false; otherwise time_said is true. For "before" or "sebelum" a day, start is still the day named, not the day before. If neither a day nor a time is mentioned, give an empty title and start.`,
+          `3. event: if the note mentions something happening at a time or a reminder, the main one: a title of at most 6 words that says what it is for, in the language spoken, with no day or time in it (for example "Jumpa Ali pasal quotation"), its start as local date and time "YYYY-MM-DDTHH:MM", and its place if any. The note was recorded on ${weekday} ${localIso} (${zone}); work out words like "tomorrow", "esok", "Friday" or "in 10 minutes" from that. Between midnight and 4 AM, people say "tomorrow" for the day that has just started, so a note at 00:30 on Wednesday about "tomorrow at 7 PM" means Wednesday 19:00. A time with no am/pm said is usually daytime (3 means 3 PM, 9 means 9 AM). If only a day is said with no time of day ("Isnin depan", "on Friday"), start is that day at 00:00 and time_said is false; otherwise time_said is true. A part of the day with no hour has a set time: "pagi" or "morning" is 08:00, "petang" or "afternoon" 14:00, "malam", "evening" or "tonight" 19:00, with time_said true. For "before" or "sebelum" a day, start is still the day named, not the day before. If neither a day nor a time is mentioned, give an empty title and start.`,
           'Numbers: write each number exactly as said. In Malay, "tiga" is 3 and "tiga puluh" is 30, "sepuluh" is 10, "lima belas" is 15, "dua puluh" is 20, "setengah jam" is half an hour. So "dalam masa tiga minit" is "dalam masa 3 minit", never 30. Listen for "puluh" before writing a multiple of ten. For "in N minutes", "lagi N minit" or "N minit lagi", the start is the recording time plus N minutes.',
           '4. language: "ms", "en" or "mixed".',
           '5. people: the names of people mentioned, each as one name with normal capitals (for example "Aina", "Encik Ahmad"). Not places. Empty list if none.',
