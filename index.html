@@ -1855,6 +1855,23 @@
         return false;
       }
 
+      // Between midnight and 4 AM "esok" / "tomorrow" means the day that has just started. Gemini is
+      // told so but doesn't always follow it, so a Gemini day one past the recording day goes back,
+      // unless the note also names that day ("esok Sabtu", "26 hari bulan"). Same day after: no change.
+      function afterMidnightDay(mem, at) {
+        if (!at || mem.timeEdited) return at;
+        const made = new Date(mem.createdAt || Date.now());
+        if (made.getHours() >= 4) return at;
+        const text = numberWordsToDigits(String(mem.transcript || '').toLowerCase());
+        if (!/\b(?:b?esok|tomorrow)\b/.test(text)) return at;
+        if (Math.round((startOfDay(at) - startOfDay(made)) / 86400000) !== 1) return at;
+        if (WEEKDAYS[at.getDay()].some((d) => new RegExp(`\\b${d}\\b`).test(text))) return at;
+        if (new RegExp(`(?<![\\d:.])${at.getDate()}(?:st|nd|rd|th|hb)?\\b(?!\\s*(?:[:.]\\d|am|pm|pagi|petang|malam|minit|min|jam|hour|minute))`).test(text)) return at;
+        const back = new Date(at);
+        back.setDate(back.getDate() - 1);
+        return back;
+      }
+
       // { at: Date, allDay, relative, before } or null. before: the day named after "sebelum", when
       // at is the day before it. A time set by hand wins. "In 10 minutes" counts from
       // when it was said, so the phrase parser does it exactly. Then Gemini's reading, then the parser.
@@ -1870,7 +1887,7 @@
         let relative = false;
         if (mem.timeEdited && mem.eventAt) { at = new Date(mem.eventAt); allDay = Boolean(mem.allDaySet); }
         else if (relativeKind(t) === 'short') { at = parseNaturalTimeToDate(t, made); relative = true; }
-        else if (mem.eventAt) { at = new Date(mem.eventAt); allDay = geminiDayOnly(mem, at); }
+        else if (mem.eventAt) { at = afterMidnightDay(mem, new Date(mem.eventAt)); allDay = geminiDayOnly(mem, at); }
         else {
           // "in 2 days" and "10am" can be two phrases of one time.
           const clock = saysClock(t) ? '' : times.slice(1).find((x) => saysClock(x) && !DAY_RE.test(x)) || '';
@@ -5811,7 +5828,7 @@
         if ((g.topics || []).length) ents.keywords = dedupeClean(g.topics);
         dropTagsThatAreNames(ents);
         const ev = g.event || {};
-        const at = parseLocalIsoMinute(/^\d{4}-\d{2}-\d{2}$/.test(ev.start || '') ? `${ev.start}T00:00` : ev.start);
+        const at = afterMidnightDay(mem, parseLocalIsoMinute(/^\d{4}-\d{2}-\d{2}$/.test(ev.start || '') ? `${ev.start}T00:00` : ev.start));
         // A time picked by hand (the offline reminder picker, or the time chip) stays as picked.
         const keptTime = mem.timeEdited && mem.eventAt ? mem.eventAt : null;
         delete mem.eventAt;
