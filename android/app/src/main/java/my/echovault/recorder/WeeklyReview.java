@@ -167,7 +167,7 @@ public class WeeklyReview extends BroadcastReceiver {
         }
     }
 
-    /** allDay: at is the start of the day; the morning brief is its alert, or a ring at 9:00 without it. */
+    /** allDay: at is the start of the day; the morning brief is its alert, or a ring at 8:00 without it. */
     static void setTime(Context context, ReviewPick.Note n, long at, boolean allDay) {
         try {
             answer(context, n.id, new JSONObject().put("at", at).put("allDay", allDay));

@@ -1821,8 +1821,8 @@
       // transcribed, the reminder rings right away instead of being dropped.
       // ---- When a note's event is ----
       // A day with no time ("Isnin depan buat FA") is an all-day note: it belongs to the whole day
-      // until a time is set. It comes first on its day and rings once, at 9:00 that morning.
-      const ALL_DAY_RING_HOUR = 9;
+      // until a time is set. It comes first on its day and rings once, at 8:00 that morning (9:00 before v0.50).
+      const ALL_DAY_RING_HOUR = 8;
       const CLOCK_RE = /\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s*(?:a\.?m|p\.?m)\b|\b(?:pukul|pkl)\b|\bjam\s+\d|\bat\s+\d{1,2}\b|\bo'?clock\b|\b(?:pagi|petang|malam|tengah ?hari|midnight|noon|morning|afternoon|evening|tonight|night|breakfast|lunch|dinner|sarapan|subuh|zohor|zuhur|asar|maghrib|isyak?)\b/i;
       const DAY_RE = /\b(?:b?esok|lusa|hari ini|today|tomorrow|minggu|week|isnin|selasa|rabu|khamis|jumaat|sabtu|ahad|monday|tuesday|wednesday|thursday|friday|saturday|sunday|days?)\b/i;
       function saysClock(text) { return CLOCK_RE.test(numberWordsToDigits(String(text || '').toLowerCase())); }
@@ -2217,16 +2217,20 @@
         await refreshMemoriesFromDb();
       }
 
-      // Turning the brief on or off moves the all-day notes between it and their own 9:00 ring.
+      // Turning the brief on or off moves the all-day notes between it and their own 8:00 ring.
       // Runs at start too, for notes from before v0.31; does nothing when nothing changed.
       const ALL_DAY_ALERT_KEY = 'echovault_all_day_alert';
       async function syncAllDayReminders() {
         if (!canSetPhoneReminders()) return;
-        const now = briefIsOn() ? 'brief' : 'ring';
-        try { if (localStorage.getItem(ALL_DAY_ALERT_KEY) === now) return; } catch (_) {}
+        // v0.50: once after updating, every note with a time is set again, since v0.49 and v0.50 moved
+        // some ("esok" said after midnight, pagi 8 AM, the all-day ring from 9:00 to 8:00).
+        const now = `${briefIsOn() ? 'brief' : 'ring'}:${ALL_DAY_RING_HOUR}:v50`;
+        let before = null;
+        try { before = localStorage.getItem(ALL_DAY_ALERT_KEY); if (before === now) return; } catch (_) {}
+        const everyNote = !String(before || '').endsWith(':v50');
         for (const mem of await dbApi.getAll()) {
           const ev = noteEvent(mem);
-          if (ev && ev.allDay && syncPhoneReminder(mem)) await dbApi.put(mem);
+          if (ev && (ev.allDay || everyNote) && syncPhoneReminder(mem)) await dbApi.put(mem);
         }
         try { localStorage.setItem(ALL_DAY_ALERT_KEY, now); } catch (_) {}
         await refreshMemoriesFromDb();
@@ -3547,7 +3551,7 @@
             <p class="px-3 pt-1 pb-2 text-xs text-ev-muted">Reminder for ${escapeHtml(evText || 'this note')}${mem.reminderOff ? ' (off now)' : ''}</p>
             <button type="button" data-time class="w-full text-left px-3 py-2 rounded-lg text-sm font-medium text-ev-amber hover:bg-ev-surfaceHover">⏰ Change date and time…</button>
             ${opt('main', `Default for new notes (${leadLabel(mainLead)})`, false)}
-            ${[0, ...REMINDER_LEAD_CHOICES].filter((m) => !allDay || !m || m >= 1440).map((m) => opt(m, m ? leadLabel(m) : allDay ? 'Ring at 9:00 AM that day' : 'At the time',
+            ${[0, ...REMINDER_LEAD_CHOICES].filter((m) => !allDay || !m || m >= 1440).map((m) => opt(m, m ? leadLabel(m) : allDay ? 'Ring at 8:00 AM that day' : 'At the time',
               !mem.reminderOff && (allDay && !m ? !inBrief && !(own >= 1440) : own === m))).join('')}
             ${opt('off', 'Turn off this reminder', !!mem.reminderOff)}
             <button type="button" data-check class="w-full text-left px-3 py-2 rounded-lg text-sm text-ev-muted hover:bg-ev-surfaceHover">Check phone reminders…</button>

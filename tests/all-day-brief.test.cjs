@@ -4,7 +4,7 @@ const fs = require('fs');
 const fidb = require('fake-indexeddb');
 const html = fs.readFileSync(process.argv[2] || 'index.html', 'utf8')
   .replace('<script src="https://cdn.tailwindcss.com"></script>', '<script>window.tailwind={}</script>')
-  .replace('      function briefIsOn() {', '      window.__t = { db: dbApi, menu: (id) => openReminderMenu(id), time: (id) => openTimeEditor(id), ev: (m) => noteEvent(m), sync: (m, o) => syncPhoneReminder(m, o) };\n      function briefIsOn() {');
+  .replace('      function briefIsOn() {', '      window.__t = { db: dbApi, menu: (id) => openReminderMenu(id), time: (id) => openTimeEditor(id), ev: (m) => noteEvent(m), sync: (m, o) => syncPhoneReminder(m, o), allDaySync: () => syncAllDayReminders() };\n      function briefIsOn() {');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
 const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ` -> ${JSON.stringify(got)}`}`); };
@@ -31,7 +31,7 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
     await sleep(700);
     return (await w.__t.db.getAll()).find((m) => m.transcript === text).id;
   };
-  const ring = (days) => { const x = new Date(); x.setDate(x.getDate() + days); x.setHours(9, 0, 0, 0); return x.getTime(); };
+  const ring = (days) => { const x = new Date(); x.setDate(x.getDate() + days); x.setHours(8, 0, 0, 0); return x.getTime(); };
   const pick = async (id, lead) => { await w.__t.menu(id); d.querySelector(`#reminderMenu [data-lead="${lead}"]`).click(); await sleep(400); };
   const toggle = async (v) => { const b = d.getElementById('briefOn'); b.checked = v; b.dispatchEvent(new w.Event('change')); await sleep(700); };
   const day = await add('Lusa bayar sewa');
@@ -39,13 +39,13 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
   check('brief on: the all-day note sets no alarm', !(day in alarms), alarms);
   check('a timed note still does', timed in alarms, alarms);
   await toggle(false);
-  check('brief off: it rings at 9:00 that day', alarms[day] === ring(2), alarms);
+  check('brief off: it rings at 8:00 that day', alarms[day] === ring(2), alarms);
   await toggle(true);
   check('brief on again: the alarm is taken off', !(day in alarms) && timed in alarms, alarms);
   await pick(day, 1440);
   check('1 day before still rings', alarms[day] === ring(1), alarms);
   await pick(day, 0);
-  check('a 9:00 ring can be asked for on one note', alarms[day] === ring(2), alarms);
+  check('an 8:00 ring can be asked for on one note', alarms[day] === ring(2), alarms);
   await pick(day, 'main');
   check('and given back to the brief', !(day in alarms), alarms);
   const m = await w.__t.db.get(day);
@@ -66,6 +66,20 @@ const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  '
   check('the All day box does the same', e.allDay && iso(e.at) === iso(ring(3)) && !(timed in alarms), [e, alarms]);
   e = await edit((q) => { q.querySelector('#teDate').value = iso(Date.now()); });
   check('today can be all day too', e.allDay && iso(e.at) === iso(Date.now()), e);
+  // v0.50: after updating, every note's reminder is set again once (v0.49/v0.50 moved some times).
+  await toggle(false);
+  const pagi = await add('Esok pagi hantar kereta');
+  const lusa = await add('Lusa bayar bil air');
+  alarms[pagi] = 111; alarms[lusa] = 222; // as an older version left them
+  for (const id of [pagi, lusa]) { const x = await w.__t.db.get(id); x.reminderFireAt = id === pagi ? 111 : 222; await w.__t.db.put(x); }
+  w.localStorage.setItem('echovault_all_day_alert', 'ring');
+  await w.__t.allDaySync();
+  const pm = await w.__t.db.get(pagi);
+  check('after the update, a timed note is set again at its new time', alarms[pagi] === pm.reminderFireAt && alarms[pagi] !== 111 && new Date(pm.reminderAt).getHours() === 8, [alarms[pagi], pm.reminderAt && new Date(pm.reminderAt)]);
+  check('and an all-day note rings at 8:00', alarms[lusa] === ring(2), alarms[lusa]);
+  alarms[pagi] = 333;
+  await w.__t.allDaySync();
+  check('only once', alarms[pagi] === 333, alarms[pagi]);
   check('no script errors', !errors.length, errors);
   console.log(failed ? `${failed} failed` : 'all brief-and-all-day tests passed');
   process.exit(failed ? 1 : 0);

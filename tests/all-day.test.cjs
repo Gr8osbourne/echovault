@@ -31,9 +31,9 @@ setTimeout(() => {
   check("Gemini's own answer counts", is(g('Friday settle it', at(1, 14), { timeSaid: false }), true) && is(g('Friday settle it', at(1, 9), { timeSaid: true }), false));
   check('a time set by hand ends it', is(g('Isnin depan buat FA', at(4, 0), { timeEdited: true }), false));
   const w = T.reminderTimesFor(g('Isnin depan buat FA', at(4, 0), { reminderLeadMin: 60 }));
-  check('it rings at 9:00 that morning, not the night before', w && w.fire === at(4, 9), w && new Date(w.fire));
+  check('it rings at 8:00 that morning, not the night before', w && w.fire === at(4, 8), w && new Date(w.fire));
   const d2 = T.reminderTimesFor(g('Isnin depan buat FA', at(4, 0), { reminderLeadMin: 1440 }));
-  check('"1 day before" still works', d2 && d2.fire === at(3, 9), d2 && new Date(d2.fire));
+  check('"1 day before" still works', d2 && d2.fire === at(3, 8), d2 && new Date(d2.fire));
   console.log(failed ? `${failed} failed` : 'all all-day tests passed');
   process.exit(failed ? 1 : 0);
 }, 1300);

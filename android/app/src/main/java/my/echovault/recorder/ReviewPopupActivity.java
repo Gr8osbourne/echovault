@@ -100,7 +100,7 @@ public class ReviewPopupActivity extends SlidePopupActivity {
         title.setPaintFlags(strike ? flags | Paint.STRIKE_THRU_TEXT_FLAG : flags & ~Paint.STRIKE_THRU_TEXT_FLAG);
     }
 
-    /** Day, then time; starts at tomorrow 9:00. */
+    /** Day, then time; starts at tomorrow 8:00. */
     private void pickTime(View v, ReviewPick.Note n) {
         Calendar c = Calendar.getInstance();
         c.add(Calendar.DAY_OF_YEAR, 1);
@@ -116,7 +116,7 @@ public class ReviewPopupActivity extends SlidePopupActivity {
                     WeeklyReview.setTime(this, n, at.getTimeInMillis(), false);
                     answered(v, RemindersWidgetProvider.date(this, at.getTimeInMillis()) + " · "
                             + DateFormat.getTimeFormat(this).format(new Date(at.getTimeInMillis())), false);
-                }, 9, 0, DateFormat.is24HourFormat(this));
+                }, 8, 0, DateFormat.is24HourFormat(this));
                 time.setButton(DialogInterface.BUTTON_NEUTRAL, getString(R.string.reminders_all_day), (dialog, which) -> {
                     Calendar at = Calendar.getInstance();
                     at.set(y, mo, d, 0, 0, 0);

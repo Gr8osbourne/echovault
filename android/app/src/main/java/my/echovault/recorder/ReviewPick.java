@@ -63,10 +63,10 @@ final class ReviewPick {
 
     /**
      * The same for a note that's all day (dayStart: its midnight), or 0 for no ring: a day or two before
-     * counts back from 9:00; else 9:00 that morning, unless the morning brief reads it out anyway.
+     * counts back from 8:00; else 8:00 that morning, unless the morning brief reads it out anyway.
      */
     static long ringAllDay(long dayStart, int leadMinutes, long now, boolean brief, ZoneId zone) {
-        long nine = Instant.ofEpochMilli(dayStart).atZone(zone).with(LocalTime.of(9, 0)).toInstant().toEpochMilli();
+        long nine = Instant.ofEpochMilli(dayStart).atZone(zone).with(LocalTime.of(8, 0)).toInstant().toEpochMilli();
         long early = nine - leadMinutes * 60_000L;
         if (leadMinutes >= 1440 && early > now + 30_000L) return early;
         return brief || nine <= now + 30_000L ? 0 : nine;
