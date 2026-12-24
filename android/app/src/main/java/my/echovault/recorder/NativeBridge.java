@@ -100,6 +100,19 @@ final class NativeBridge {
         }
     }
 
+    /** {"low":bool,"availMB":n}: whether Android says memory is low, before running the phone's model. */
+    @JavascriptInterface
+    public String memoryInfo() {
+        try {
+            android.app.ActivityManager am = context.getSystemService(android.app.ActivityManager.class);
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            return new JSONObject().put("low", mi.lowMemory).put("availMB", mi.availMem / 1048576L).toString();
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
     /** A note saved in the app with no internet: written out by WriteOutJob once there is, app open or not. */
     @JavascriptInterface
     public boolean scheduleWriteOut() {

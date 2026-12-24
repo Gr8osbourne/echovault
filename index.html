@@ -3381,6 +3381,12 @@
         else showSavedNotice(memory);
         if (tier === 'queued' && memory.audioBlob) scheduleAutoTranscribe(300, memory.id);
         if (tier === 'queued' && memory.audioBlob) askWriteOutLater();
+        // Offline and nothing on the phone can write it out now: ask for the reminder at once, so it
+        // doesn't wait for signal. Its time then stays as picked when the words come in later.
+        if (tier === 'queued' && memory.audioBlob && !IN_BACKGROUND && canSetPhoneReminders() && isOfflineNow()
+          && !phoneModelReadyOffline() && !phoneSpeechWanted()) {
+          setTimeout(() => openTimeEditor(memory.id, { remind: true }).catch(() => {}), 600);
+        }
 
         // 3. Defer graph linking asynchronously so UI stays instant
         setTimeout(async () => {
@@ -3451,7 +3457,17 @@
 
       // Change when a note's event is: a date and a time box, or "in 5 minutes" and the like.
       // (v0.8 opened a hidden picker, which the Android app closed before the time could be saved.)
-      async function openTimeEditor(id) {
+      // Quick picks for the offline reminder picker: tonight at 8 (if it's not past 7:30) and tomorrow at 9.
+      function remindChoices() {
+        const now = new Date();
+        const out = [];
+        const tonight = new Date(now); tonight.setHours(20, 0, 0, 0);
+        if (tonight.getTime() - now.getTime() > 30 * 60000) out.push({ label: 'Tonight 8 PM', at: tonight.getTime() });
+        const morning = new Date(now); morning.setDate(morning.getDate() + 1); morning.setHours(9, 0, 0, 0);
+        out.push({ label: 'Tomorrow 9 AM', at: morning.getTime() });
+        return out;
+      }
+      async function openTimeEditor(id, { remind = false } = {}) {
         const mem = await dbApi.get(id);
         if (!mem) return;
         const old = document.getElementById('timeEditor');
@@ -3470,18 +3486,18 @@
         wrap.className = 'ev-modal fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
         wrap.innerHTML = `
           <div class="w-full max-w-sm rounded-2xl bg-ev-surface border border-ev-border p-4 space-y-3 text-sm text-ev-text">
-            <p class="font-semibold">When is this?</p>
-            <p class="text-xs text-ev-muted">${escapeHtml(((mem.transcript || '').replace(/\s+/g, ' ').trim()).slice(0, 90))}</p>
+            <p class="font-semibold">${remind ? 'When should I remind you?' : 'When is this?'}</p>
+            <p class="text-xs text-ev-muted">${remind ? "You're offline, so this note is written out later. Pick a reminder now, or skip it." : escapeHtml(((mem.transcript || '').replace(/\s+/g, ' ').trim()).slice(0, 90))}</p>
             <p class="text-xs text-ev-muted">Remind me from now:</p>
-            <div class="flex flex-wrap gap-1.5">${quick.map((m) => `<button type="button" data-in="${m}" class="px-3 py-1.5 rounded-lg bg-ev-amber/15 text-ev-amber text-xs font-medium">In ${m === 60 ? '1 hour' : `${m} min`}</button>`).join('')}</div>
+            <div class="flex flex-wrap gap-1.5">${(remind ? [60] : quick).map((m) => `<button type="button" data-in="${m}" class="px-3 py-1.5 rounded-lg bg-ev-amber/15 text-ev-amber text-xs font-medium">In ${m === 60 ? '1 hour' : `${m} min`}</button>`).join('')}${remind ? remindChoices().map((c) => `<button type="button" data-at="${c.at}" class="px-3 py-1.5 rounded-lg bg-ev-amber/15 text-ev-amber text-xs font-medium">${c.label}</button>`).join('') : ''}</div>
             <p class="text-xs text-ev-muted pt-1">Or pick a date and time:</p>
             <div class="flex gap-2">
               <input type="date" id="teDate" value="${dateVal}" class="flex-1 min-w-0 rounded-lg bg-ev-bg border border-ev-border px-2 py-2 text-ev-text">
               <input type="time" id="teTime" value="${timeVal}" class="w-28 rounded-lg bg-ev-bg border border-ev-border px-2 py-2 text-ev-text ${ev && ev.allDay ? 'hidden' : ''}">
             </div>
-            <label class="flex items-center justify-between gap-3 py-1"><span>All day, no time yet</span><input type="checkbox" id="teAllDay" class="w-5 h-5 shrink-0" ${ev && ev.allDay ? 'checked' : ''}></label>
+            <label class="flex items-center justify-between gap-3 py-1 ${remind ? 'hidden' : ''}"><span>All day, no time yet</span><input type="checkbox" id="teAllDay" class="w-5 h-5 shrink-0" ${ev && ev.allDay ? 'checked' : ''}></label>
             <div class="flex gap-2 pt-1">
-              <button type="button" data-close class="flex-1 py-2 rounded-lg bg-ev-bg border border-ev-border">Cancel</button>
+              <button type="button" data-close class="flex-1 py-2 rounded-lg bg-ev-bg border border-ev-border">${remind ? 'No reminder' : 'Cancel'}</button>
               <button type="button" data-save class="flex-1 py-2 rounded-lg bg-ev-emerald text-ev-bg font-semibold">Save</button>
             </div>
           </div>`;
@@ -3534,13 +3550,17 @@
           if (e.target === wrap || e.target.closest('[data-close]')) return wrap.remove();
           const q = e.target.closest('[data-in]');
           if (q) return apply(new Date(Date.now() + Number(q.dataset.in) * 60000), true);
+          const qa = e.target.closest('[data-at]');
+          if (qa) return apply(new Date(Number(qa.dataset.at)), true);
           if (e.target.closest('[data-save]')) {
             const d = wrap.querySelector('#teDate').value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
             const tm = wrap.querySelector('#teTime').value.match(/^(\d{2}):(\d{2})/);
             if (!d) return showNotice('Pick a date.', 3000);
             // An emptied time means the same as All day.
-            if (allDayBox.checked || !tm) return apply(new Date(+d[1], +d[2] - 1, +d[3]), false, true);
-            apply(new Date(+d[1], +d[2] - 1, +d[3], +tm[1], +tm[2]), false);
+            if (!remind && (allDayBox.checked || !tm)) return apply(new Date(+d[1], +d[2] - 1, +d[3]), false, true);
+            if (!tm) return showNotice('Pick a time.', 3000);
+            // From the reminder picker, the time picked is when it rings.
+            apply(new Date(+d[1], +d[2] - 1, +d[3], +tm[1], +tm[2]), remind);
           }
         });
       }
@@ -5386,6 +5406,12 @@
       function phoneSpeechWanted() { return phoneSpeechAvailable() && writerSetting() !== 'phone-model' && !phoneSpeechRefused && phoneSpeechLangReady !== false; }
       function geminiFirst() { return geminiUsable() && writerSetting() !== 'phone-speech'; }
       function speechMixOn() { return lsGet(SPEECH_MIX_KEY) !== 'off'; }
+      // Android says memory is low, or under 700 MB is free: no phone model run now.
+      function phoneMemoryLow() {
+        const N = window.EchoVaultNative;
+        if (!N || !N.memoryInfo) return false;
+        try { const m = JSON.parse(N.memoryInfo() || '{}'); return Boolean(m.low) || (m.availMB > 0 && m.availMB < 700); } catch (_) { return false; }
+      }
       // A note saved as audio with no signal (Fast offline, or Accurate): ask Android to write it
       // out once there's internet, even with EchoVault closed, the same job the Record icon uses
       // (WriteOutJob -> BackgroundWork -> __evWork), so its reminder is set without opening the app.
@@ -5665,6 +5691,7 @@
         mem.transcript = g.transcript;
         mem.transcriptionTier = 'upgraded';
         mem.transcribedBy = `gemini ${g.model}${g.language ? ` ${g.language}` : ''}`;
+        delete mem.offlineDraft;
         delete mem.geminiError;
         delete mem.noSpeech;
         const ents = extractEntities(g.transcript);
@@ -6033,6 +6060,8 @@
                 try { await dbApi.put(mem); } catch (_) {}
               }
             }
+            // Already has the phone's text and Gemini didn't take it: keep that text.
+            if (auto && mem.offlineDraft && mem.transcriptionTier !== 'queued') { done++; continue; }
             // No key (or Gemini failed, or picked in Settings): the phone's own speech recognition.
             if (phoneSpeechWanted() && !phoneSpeechOffForBatch) {
               const pStart = performance.now();
@@ -6064,6 +6093,8 @@
             // running a model that isn't on the phone yet. A big one can freeze a
             // phone; the note waits for Gemini, or for Download for offline use in Settings.
             if (auto && window.__evIsNativeApp && !phoneModelReadyOffline()) { leftWaiting++; done++; continue; }
+            // Low on memory: leave it for later rather than load the model next to everything else.
+            if (auto && phoneMemoryLow()) { leftWaiting++; done++; continue; }
             // A tap on Write it out: say what it costs before the first download.
             if (!auto && window.__evIsNativeApp && !phoneModelReadyOffline()) {
               if (modelOk === null) modelOk = window.confirm(`${phoneModelName()} isn't on this phone yet. Download it and write ${withAudio.length === 1 ? 'this note' : 'these notes'} out on the phone? The download is large, it's slow on a phone, and a bigger model once froze a Pixel. Gemini, with a key, is lighter.`);
@@ -6120,7 +6151,11 @@
               text = collapseRepeatedPhrases(raw);
             }
             console.info(`[Whisper] note ${i + 1}/${withAudio.length}: ${(prepared.audio.length / 16000).toFixed(1)} s audio${prepared.silent ? ' (silent' + (skipSilent ? ', skipped)' : ')') : ''}, ${((performance.now() - noteStart) / 1000).toFixed(1)} s`);
-            if (text) await applyWhisperTranscript(mem, text);
+            if (text) {
+              await applyWhisperTranscript(mem, text);
+              // Written out by itself on the phone: Gemini writes it out again once it can.
+              if (auto) { mem.offlineDraft = true; try { await dbApi.put(mem); } catch (_) {} }
+            }
             else { empty++; await markNoSpeech(mem); }
             done++;
             updateQueuedCountBadge();
@@ -6179,8 +6214,14 @@
         let waiting = state.memories
           .filter((m) => isWaitingForWhisper(m) && m.audioBlob && (m.autoTries || 0) < maxTries)
           .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-          .slice(0, online ? 10 : 3)
+          .slice(0, online ? 10 : 1) // the phone's model: one note a run, the next after a gap
           .reverse(); // oldest first: "postpone the meeting" needs the meeting's own note written out before it
+        // Notes the phone's model wrote out offline: Gemini writes them out again (two tries).
+        if (geminiUsable()) {
+          const redo = state.memories.filter((m) => m.offlineDraft && m.audioBlob && (m.redoTries || 0) < 2 && !waiting.includes(m)).slice(0, 10);
+          for (const m of redo) { m.redoTries = (m.redoTries || 0) + 1; try { await dbApi.put(m); } catch (_) {} }
+          waiting = waiting.concat(redo).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+        }
         const justSaved = autoTranscribeFor;
         autoTranscribeFor = null;
         if (!waiting.length) return;
@@ -6190,6 +6231,9 @@
           try { await dbApi.put(m); } catch (_) {}
         }
         await runWhisperOn(waiting, { skipSilent: true, auto: true });
+        // The phone's model takes one note at a time with a rest in between (several in a row froze
+        // a Pixel on Dec 14).
+        if (!online && state.memories.some((m) => isWaitingForWhisper(m) && m.audioBlob && (m.autoTries || 0) < maxTries)) scheduleAutoTranscribe(20000);
         // The note just recorded in Accurate mode: show its Saved card once it has text.
         if (justSaved && !state.isRecording && el.actionToast.classList.contains('hidden')) {
           const mem = await dbApi.get(justSaved);
@@ -6675,7 +6719,7 @@
         if (!startedUp || nativeInboxBusy || nativeInboxAgain || state.whisperBusy || backgroundRound) return 'busy';
         let files = [];
         try { files = JSON.parse(window.EchoVaultNative.inboxList() || '[]'); } catch (_) {}
-        const waiting = state.memories.filter((m) => isWaitingForWhisper(m) && m.audioBlob);
+        const waiting = state.memories.filter((m) => (isWaitingForWhisper(m) || (m.offlineDraft && geminiKey() && geminiOn() && (m.redoTries || 0) < 2)) && m.audioBlob);
         if (!files.length && !waiting.length) return 'done';
         return files.length || (((geminiKey() && geminiOn()) || phoneSpeechWanted()) && waiting.some((m) => (m.autoTries || 0) < 4)) ? 'left' : 'app';
       };

@@ -68,6 +68,7 @@ jobs:
           NODE_PATH=/tmp/evtest/node_modules node tests/background.test.cjs index.html
           NODE_PATH=/tmp/evtest/node_modules node tests/phone-speech.test.cjs index.html
           NODE_PATH=/tmp/evtest/node_modules node tests/tags.test.cjs index.html
+          NODE_PATH=/tmp/evtest/node_modules node tests/offline-draft.test.cjs index.html
           NODE_PATH=/tmp/evtest/node_modules node tests/all-day-brief.test.cjs index.html
           (cd /tmp/evtest && npm install --no-audit --no-fund puppeteer-core@23 tailwindcss@3 postcss@8 >/dev/null)
           NODE_PATH=/tmp/evtest/node_modules node tests/map.test.cjs index.html
