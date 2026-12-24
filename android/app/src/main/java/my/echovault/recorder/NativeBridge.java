@@ -100,6 +100,19 @@ final class NativeBridge {
         }
     }
 
+    /** The text on the clipboard, read only when the person taps Paste in the key setup. */
+    @JavascriptInterface
+    public String readClipboard() {
+        try {
+            android.content.ClipboardManager cm = context.getSystemService(android.content.ClipboardManager.class);
+            if (cm == null || !cm.hasPrimaryClip() || cm.getPrimaryClip() == null || cm.getPrimaryClip().getItemCount() == 0) return "";
+            CharSequence t = cm.getPrimaryClip().getItemAt(0).coerceToText(context);
+            return t == null ? "" : t.toString();
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
     /** {"low":bool,"availMB":n}: whether Android says memory is low, before running the phone's model. */
     @JavascriptInterface
     public String memoryInfo() {

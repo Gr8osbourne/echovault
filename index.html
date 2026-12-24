@@ -481,12 +481,12 @@
       </div>
       <div class="flex-1 overflow-y-auto px-4 pb-8 space-y-2">
         <p class="text-[11px] uppercase tracking-wider text-ev-muted pt-2">Transcription</p>
-        <div id="modeChoice" role="radiogroup" aria-label="How notes are written out" class="grid grid-cols-2 gap-1 p-1 rounded-full bg-ev-surface border border-ev-border">
+        <div id="modeChoice" role="radiogroup" aria-label="How notes are written out" class="hidden grid grid-cols-2 gap-1 p-1 rounded-full bg-ev-surface border border-ev-border">
           <button id="modeFastBtn" type="button" role="radio" data-mode="draft" class="mode-btn px-3 py-2 rounded-full text-sm font-medium transition">⚡ Fast</button>
           <button id="modeAccurateBtn" type="button" role="radio" data-mode="queued" class="mode-btn px-3 py-2 rounded-full text-sm font-medium transition">🎯 Accurate</button>
         </div>
-        <p id="modeHelp" class="text-xs text-ev-muted"></p>
-        <p class="text-xs text-ev-muted pt-1">Gemini writes out notes when you're online and a key is saved. With no key, the phone's own speech recognition does it if the phone has the language saved (Android 13 or newer). Otherwise recordings wait, and you can tap Write it out on a note to use the model on this phone. Notes waiting to be written out are done by themselves as soon as they can be.</p>
+        <p id="modeHelp" class="hidden text-xs text-ev-muted"></p>
+        <p class="text-xs text-ev-muted pt-1">Every note is kept as a recording and Gemini writes it out with your own free key. With no signal the note waits and is written out once you're back online, even with EchoVault closed. Notes waiting to be written out are done by themselves as soon as they can be.</p>
         <button
           id="geminiBtn"
           type="button"
@@ -508,8 +508,9 @@
           <p id="phoneSpeechStatus" class="text-xs text-ev-muted"></p>
           <button id="phoneSpeechDownloadBtn" type="button" class="hidden w-full px-3 py-2 rounded-full text-sm font-medium border bg-ev-surface hover:bg-ev-surfaceHover border-ev-border text-ev-text transition">Get Malay for offline speech</button>
         </div>
-        <label class="block text-xs text-ev-muted pt-1">Model on this phone</label>
+        <label class="hidden block text-xs text-ev-muted pt-1">Model on this phone</label>
         <select
+          hidden
           id="whisperModelSelect"
           title="Whisper model used to transcribe recordings on this device. Bigger = more accurate (esp. Malay), but a larger one-time download and slower."
           aria-label="Whisper model"
@@ -3061,6 +3062,10 @@
 
       async function startRecording() {
         if (state.isRecording || state.startingRecording) return;
+        if (GEMINI_ONLY && !geminiKey()) {
+          openGeminiSettings({ first: true });
+          return;
+        }
         state.startingRecording = true;
         try {
           // Straight on from the last note: don't wait for its final words, save what was heard.
@@ -5347,6 +5352,9 @@
        * "meeting in Mid Valley tomorrow at 3 p.m." gives a Mid Valley place and a 3 PM reminder.
        */
       const GEMINI_KEY_KEY = 'echovault_gemini_key';
+      // v0.45, Rafff's decision (24 Dec): Gemini writes out every note. No live Fast mode, no phone
+      // speech recognition and no model on the phone; a key is asked for before the first recording.
+      const GEMINI_ONLY = true;
       const GEMINI_ON_KEY = 'echovault_gemini_on';
       const GEMINI_MODEL_KEY = 'echovault_gemini_model';
       // Free tier on Dec 16, 2026 (Rafique's AI Studio): 3.5 Flash Lite and 3.1 Flash Lite each allow
@@ -5373,7 +5381,7 @@
 
       function geminiKey() { return lsGet(GEMINI_KEY_KEY).trim(); }
       function geminiModel() { return lsGet(GEMINI_MODEL_KEY).trim() || GEMINI_DEFAULT_MODEL; }
-      function geminiOn() { return lsGet(GEMINI_ON_KEY) !== 'off'; }
+      function geminiOn() { return GEMINI_ONLY || lsGet(GEMINI_ON_KEY) !== 'off'; }
       function geminiUsable() { return !!geminiKey() && geminiOn() && !isOfflineNow(); }
 
       /* ----- The phone's own speech recognition for recorded notes (Android app, v0.39) -----
@@ -5403,7 +5411,7 @@
       let phoneSpeechRefused = '';
       // false once the phone says this language isn't saved for its on-device speech (Settings check).
       let phoneSpeechLangReady = null;
-      function phoneSpeechWanted() { return phoneSpeechAvailable() && writerSetting() !== 'phone-model' && !phoneSpeechRefused && phoneSpeechLangReady !== false; }
+      function phoneSpeechWanted() { return !GEMINI_ONLY && phoneSpeechAvailable() && writerSetting() !== 'phone-model' && !phoneSpeechRefused && phoneSpeechLangReady !== false; }
       function geminiFirst() { return geminiUsable() && writerSetting() !== 'phone-speech'; }
       function speechMixOn() { return lsGet(SPEECH_MIX_KEY) !== 'off'; }
       // Android says memory is low, or under 700 MB is free: no phone model run now.
@@ -5739,7 +5747,149 @@
         if (el.modeHelp) syncCaptureModeToggle();
       }
 
-      function openGeminiSettings() {
+      /* ----- Guided Gemini key setup (v0.45) -----
+       * A few plain screens for people who have never made an API key: Google account, open AI Studio,
+       * copy the key, paste it (a Paste button reads the clipboard only when tapped), then the key is
+       * checked with a tiny request and saved. Later closes it; recording still asks for a key. */
+      const KEY_SETUP_TEXT = {
+        en: {
+          title: 'Set up EchoVault',
+          q1: 'Do you have a Google account (Gmail)?', yes: 'Yes', no: 'No',
+          noAcc: 'Make a free Google account first, then come back here.', makeAcc: 'Make a Google account', made: "I've made one",
+          s2: 'EchoVault uses Google Gemini to write out your notes. It needs a free key from Google.',
+          s2steps: ['Tap Open Google AI Studio.', 'Sign in with your Google account and agree to the terms if asked.', 'Tap Create API key, then Copy.', 'Come back to EchoVault.'],
+          open: 'Open Google AI Studio', copied: "I've copied the key",
+          s3: 'Paste your key here.', paste: 'Paste', check: 'Check and save', checking: 'Checking the key…',
+          notKey: "That doesn't look like a Gemini key. It starts with AIza. Copy it again from AI Studio.",
+          empty: 'Nothing to paste yet. Copy the key in AI Studio first, or press and hold the box to paste.',
+          ok: "All set. Tap the record button and say your first note.", done: 'Start recording',
+          limit: "The key is saved. Google's free limit is used up for now, so notes wait and are written out once it resets.",
+          bad: "Google didn't accept this key. Copy it again from AI Studio and paste it here.",
+          net: "Couldn't reach Google. Check your internet, then try again.", other: 'Google answered with a problem',
+          later: 'Later', back: 'Back', lang: 'Bahasa Melayu',
+          privacy: 'Your recordings go to Google to be written out. On the free plan, Google may use them to improve its products. The key stays on this phone only.'
+        },
+        ms: {
+          title: 'Sediakan EchoVault',
+          q1: 'Anda ada akaun Google (Gmail)?', yes: 'Ada', no: 'Tiada',
+          noAcc: 'Buat akaun Google percuma dahulu, kemudian kembali ke sini.', makeAcc: 'Buat akaun Google', made: 'Sudah buat',
+          s2: 'EchoVault guna Google Gemini untuk menulis nota anda. Ia perlukan kunci percuma daripada Google.',
+          s2steps: ['Tekan Buka Google AI Studio.', 'Log masuk dengan akaun Google dan setuju dengan terma jika diminta.', 'Tekan Create API key, kemudian Copy.', 'Kembali ke EchoVault.'],
+          open: 'Buka Google AI Studio', copied: 'Saya sudah salin kunci',
+          s3: 'Tampal kunci anda di sini.', paste: 'Tampal', check: 'Semak dan simpan', checking: 'Menyemak kunci…',
+          notKey: 'Itu bukan kunci Gemini. Ia bermula dengan AIza. Salin semula dari AI Studio.',
+          empty: 'Tiada apa untuk ditampal. Salin kunci di AI Studio dahulu, atau tekan lama pada kotak untuk tampal.',
+          ok: 'Siap. Tekan butang rakam dan sebut nota pertama anda.', done: 'Mula merakam',
+          limit: 'Kunci disimpan. Had percuma Google sudah habis buat masa ini, jadi nota menunggu dan ditulis bila had kembali.',
+          bad: 'Google tidak terima kunci ini. Salin semula dari AI Studio dan tampal di sini.',
+          net: 'Tidak dapat hubungi Google. Semak internet anda, kemudian cuba lagi.', other: 'Google menjawab dengan masalah',
+          later: 'Nanti', back: 'Kembali', lang: 'English',
+          privacy: 'Rakaman anda dihantar ke Google untuk ditulis. Untuk pelan percuma, Google mungkin menggunakannya untuk menambah baik produknya. Kunci kekal di telefon ini sahaja.'
+        }
+      };
+      // Checks a key with one tiny request, trying the lighter models too when one is used up.
+      async function checkGeminiKey(key) {
+        const models = [geminiModel(), ...GEMINI_FALLBACK_MODELS].filter((m, i, a) => a.indexOf(m) === i);
+        let last = { ok: false, why: 'net' };
+        for (const model of models) {
+          try {
+            const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+              body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Reply with the word OK.' }] }] })
+            });
+            if (r.ok) return { ok: true, model };
+            let msg = '';
+            try { msg = ((await r.json()).error || {}).message || ''; } catch (_) {}
+            if (r.status === 400 && /api key/i.test(msg) || r.status === 401 || r.status === 403) return { ok: false, why: 'bad', msg };
+            if (r.status === 429) { last = { ok: false, why: 'limit', msg }; continue; }
+            if (r.status === 404) { last = { ok: false, why: 'other', msg }; continue; }
+            last = { ok: false, why: 'other', msg: `${r.status} ${msg}`.trim() };
+          } catch (_) {
+            return { ok: false, why: 'net' };
+          }
+        }
+        return last;
+      }
+      function openKeySetup() {
+        const old = document.getElementById('keySetup');
+        if (old) old.remove();
+        let lang = /^ms/i.test(state.speechLang || '') ? 'ms' : 'en';
+        let step = 1;
+        let noAccount = false;
+        let keyVal = '';
+        const wrap = document.createElement('div');
+        wrap.id = 'keySetup';
+        wrap.className = 'ev-modal fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4';
+        document.body.appendChild(wrap);
+        const btn = (act, label, primary) => `<button type="button" data-act="${act}" class="w-full px-3 py-2.5 rounded-full text-sm font-semibold ${primary ? 'bg-ev-cyan/20 text-ev-cyan border border-ev-cyan/30' : 'bg-ev-bg text-ev-text border border-ev-border'}">${label}</button>`;
+        const draw = (statusText = '', statusTone = 'muted') => {
+          const T = KEY_SETUP_TEXT[lang];
+          let body = '';
+          if (step === 1 && !noAccount) body = `<p class="text-base text-ev-text">${T.q1}</p><div class="grid grid-cols-2 gap-2">${btn('yes', T.yes, true)}${btn('no', T.no)}</div>`;
+          else if (step === 1) body = `<p class="text-sm text-ev-text">${T.noAcc}</p>${btn('makeacc', T.makeAcc, true)}${btn('made', T.made)}`;
+          else if (step === 2) body = `<p class="text-sm text-ev-text">${T.s2}</p><ol class="text-sm text-ev-text list-decimal pl-5 space-y-1">${T.s2steps.map((x) => `<li>${x}</li>`).join('')}</ol>${btn('open', T.open, true)}${btn('copied', T.copied)}<p class="text-[11px] text-ev-muted">${T.privacy}</p>`;
+          else if (step === 3) body = `<p class="text-sm text-ev-text">${T.s3}</p>
+            <div class="flex gap-2"><input data-f="key" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="${escapeHtml(keyVal)}" placeholder="AIza…" class="flex-1 min-w-0 px-3 py-2 rounded-lg bg-ev-bg border border-ev-border text-ev-text text-sm font-mono">
+            <button type="button" data-act="paste" class="px-3 py-2 rounded-lg text-sm font-medium bg-ev-bg text-ev-text border border-ev-border">${T.paste}</button></div>
+            ${btn('check', T.check, true)}`;
+          else body = `<p class="text-base text-ev-text">${T.ok}</p>${btn('done', T.done, true)}`;
+          const tone = statusTone === 'bad' ? 'text-ev-coral' : statusTone === 'good' ? 'text-ev-green' : 'text-ev-muted';
+          wrap.innerHTML = `<div class="w-full max-w-sm rounded-2xl bg-ev-surface border border-ev-border p-4 space-y-3">
+            <div class="flex items-center justify-between"><h2 class="text-sm font-semibold text-ev-text">${T.title}${step < 4 ? ` · ${step}/3` : ''}</h2>
+              <button type="button" data-act="lang" class="text-xs text-ev-cyan">${T.lang}</button></div>
+            ${body}
+            <p data-f="status" class="text-xs ${tone} min-h-[1rem]">${statusText}</p>
+            <div class="flex justify-between text-xs">${step > 1 && step < 4 ? `<button type="button" data-act="back" class="text-ev-muted">${T.back}</button>` : '<span></span>'}${step < 4 ? `<button type="button" data-act="later" class="text-ev-muted">${T.later}</button>` : ''}</div>
+          </div>`;
+        };
+        const close = () => { wrap.remove(); syncGeminiButton(); if (!state.isRecording) el.captureStatusText.textContent = captureIdleText(); };
+        const looksLikeKey = (k) => /^AIza[0-9A-Za-z_-]{30,}$/.test(k);
+        wrap.addEventListener('input', (e) => { if (e.target.matches('[data-f="key"]')) keyVal = e.target.value.trim(); });
+        wrap.addEventListener('click', async (e) => {
+          const a = e.target.closest('[data-act]');
+          if (!a) return;
+          const T = KEY_SETUP_TEXT[lang];
+          const act = a.dataset.act;
+          if (act === 'lang') { lang = lang === 'ms' ? 'en' : 'ms'; return draw(); }
+          if (act === 'later') return close();
+          if (act === 'back') { step = Math.max(1, step - 1); noAccount = false; return draw(); }
+          if (act === 'yes' || act === 'made') { step = 2; return draw(); }
+          if (act === 'no') { noAccount = true; return draw(); }
+          if (act === 'makeacc') { window.open('https://accounts.google.com/signup', '_blank'); return; }
+          if (act === 'open') { window.open('https://aistudio.google.com/apikey', '_blank'); return; }
+          if (act === 'copied') { step = 3; return draw(); }
+          if (act === 'done') return close();
+          if (act === 'paste') {
+            let t = '';
+            try { if (window.EchoVaultNative && window.EchoVaultNative.readClipboard) t = String(window.EchoVaultNative.readClipboard() || ''); } catch (_) {}
+            if (!t) { try { t = await navigator.clipboard.readText(); } catch (_) {} }
+            t = (t || '').trim();
+            if (!t) return draw(T.empty, 'bad');
+            keyVal = t;
+            return draw(looksLikeKey(t) ? '' : T.notKey, looksLikeKey(t) ? 'muted' : 'bad');
+          }
+          if (act === 'check') {
+            const f = wrap.querySelector('[data-f="key"]');
+            keyVal = ((f && f.value) || keyVal).trim();
+            if (!looksLikeKey(keyVal)) return draw(keyVal ? T.notKey : T.empty, 'bad');
+            draw(T.checking);
+            const r = await checkGeminiKey(keyVal);
+            if (r.ok || r.why === 'limit') {
+              lsSet(GEMINI_KEY_KEY, keyVal);
+              lsSet(GEMINI_ON_KEY, '');
+              syncGeminiButton();
+              if (r.ok) { step = 4; draw('', 'good'); } else { step = 4; draw(T.limit, 'muted'); }
+              scheduleAutoTranscribe(500); // notes recorded before the key was saved
+              return;
+            }
+            return draw(r.why === 'bad' ? T.bad : r.why === 'net' ? T.net : `${T.other}: ${escapeHtml((r.msg || '').slice(0, 120))}`, 'bad');
+          }
+        });
+        draw();
+      }
+      function openGeminiSettings({ first = false } = {}) {
+        if (GEMINI_ONLY && !geminiKey()) return openKeySetup();
         const old = document.getElementById('geminiSettings');
         if (old) old.remove();
         const wrap = document.createElement('div');
@@ -5749,10 +5899,18 @@
         wrap.innerHTML = `
           <div class="w-full max-w-md rounded-2xl bg-ev-surface border border-ev-border p-4 space-y-3 select-text">
             <div class="flex items-center justify-between">
-              <h2 class="text-sm font-semibold text-ev-text">Transcribe with Gemini</h2>
+              <h2 class="text-sm font-semibold text-ev-text">${first && !hasKey ? 'Add your Gemini key to start' : 'Transcribe with Gemini'}</h2>
               <button type="button" data-act="close" class="text-ev-muted hover:text-ev-text text-lg leading-none">×</button>
             </div>
-            <p class="text-xs text-ev-muted leading-relaxed">With a Gemini API key, notes are transcribed by Google's Gemini when you're online, and it also picks out places and the event time for the reminder. With no signal, no key, or once the free daily limit is used, the phone's Whisper model does it instead. Audio goes to Google; on the free tier Google may use it to improve its products.</p>
+            <p class="text-xs text-ev-muted leading-relaxed">${GEMINI_ONLY
+              ? "EchoVault keeps each note as a recording, and Google's Gemini writes it out with your own free key. It also picks out places and the time for the reminder. With no signal, notes wait and are written out once you're back online. If the free daily limit is used up, notes wait until it resets."
+              : "With a Gemini API key, notes are transcribed by Google's Gemini when you're online, and it also picks out places and the event time for the reminder. With no signal, no key, or once the free daily limit is used, the phone's Whisper model does it instead."} Audio goes to Google; on the free tier Google may use it to improve its products.</p>
+            ${first && !hasKey ? `<ol class="text-xs text-ev-text list-decimal pl-4 space-y-0.5">
+              <li>Tap Get a free key, sign in with Google and tap Create API key.</li>
+              <li>Copy the key, come back here and paste it below.</li>
+              <li>Tap Save and test.</li>
+            </ol>
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="block w-full text-center px-3 py-2 rounded-full text-sm font-semibold bg-ev-cyan/20 text-ev-cyan border border-ev-cyan/30">Get a free key</a>` : ''}
             <p class="text-xs text-ev-muted">Get a free key at <a href="https://aistudio.google.com/apikey" class="text-ev-cyan underline">aistudio.google.com/apikey</a>. It stays on this phone only.</p>
             <label class="block text-xs text-ev-muted">API key
               <input data-f="key" type="password" autocomplete="off" spellcheck="false" placeholder="${hasKey ? 'Saved. Paste a new one to replace it' : 'Paste your key here'}"
@@ -5762,7 +5920,7 @@
               <input data-f="model" type="text" autocomplete="off" spellcheck="false" value="${escapeHtml(geminiModel())}"
                 class="mt-1 w-full px-3 py-2 rounded-lg bg-ev-bg border border-ev-border text-ev-text text-sm font-mono focus:outline-none focus:border-ev-cyan/60" />
             </label>
-            <label class="flex items-center gap-2 text-xs text-ev-text">
+            <label class="${GEMINI_ONLY ? 'hidden ' : ''}flex items-center gap-2 text-xs text-ev-text">
               <input data-f="on" type="checkbox" ${geminiOn() ? 'checked' : ''} /> Use Gemini when online
             </label>
             <div class="flex flex-wrap gap-2 pt-1">
@@ -5783,7 +5941,7 @@
           </div>`;
         document.body.appendChild(wrap);
         const $ = (sel) => wrap.querySelector(sel);
-        const close = () => { wrap.remove(); syncGeminiButton(); };
+        const close = () => { wrap.remove(); syncGeminiButton(); if (!state.isRecording) el.captureStatusText.textContent = captureIdleText(); };
         const save = () => {
           const k = $('[data-f="key"]').value.trim();
           if (k) lsSet(GEMINI_KEY_KEY, k);
@@ -5934,6 +6092,7 @@
         return model;
       }
       function phoneModelReadyOffline(model = state.whisperModel) {
+        if (GEMINI_ONLY) return false;
         const N = nativeNetCache();
         if (!N) return true; // web app: the browser keeps its own cache, as before
         try { if (!N.netCacheHas(TRANSFORMERS_URL)) return false; } catch (_) { return false; }
@@ -5953,8 +6112,8 @@
         const box = document.getElementById('offlineModelBox');
         if (!box) return;
         const N = nativeNetCache();
-        box.classList.toggle('hidden', !N);
-        if (!N) return;
+        box.classList.toggle('hidden', !N || GEMINI_ONLY);
+        if (!N || GEMINI_ONLY) return;
         const status = document.getElementById('offlineModelStatus');
         const btn = document.getElementById('offlineModelBtn');
         const name = phoneModelName();
@@ -6009,13 +6168,14 @@
 
       async function runWhisperOn(memories, { offerManualFallback = false, skipSilent = false, auto = false } = {}) {
         if (state.whisperBusy) return showNotice('Whisper is already working…');
+        if (GEMINI_ONLY && !geminiKey() && !IN_BACKGROUND) { openGeminiSettings({ first: true }); return; }
         const withAudio = memories.filter((m) => m.audioBlob);
         if (!withAudio.length) return showNotice('No recorded audio to transcribe.');
         if (IN_BACKGROUND && !geminiUsable() && !phoneSpeechWanted()) return; // the phone's own model is too heavy for that
         if (isOfflineNow() && !phoneModelReadyOffline() && !phoneSpeechWanted()) {
           // Nothing can write these out right now: leave them waiting, with no pop-up.
           updateQueuedCountBadge();
-          return showNotice(`You're offline, so ${withAudio.length === 1 ? 'this note waits' : `these ${withAudio.length} notes wait`}. Gemini writes ${withAudio.length === 1 ? 'it' : 'them'} out once you're back online. To write notes out offline, open ⚙ Settings and tap Download for offline use while online.`, 9000);
+          return showNotice(`You're offline, so ${withAudio.length === 1 ? 'this note waits' : `these ${withAudio.length} notes wait`}. Gemini writes ${withAudio.length === 1 ? 'it' : 'them'} out once you're back online.`, 9000);
         }
 
         state.whisperBusy = true;
@@ -6088,6 +6248,7 @@
               }
             }
             if (IN_BACKGROUND) { done++; continue; } // it waits for the next try, or for the app
+            if (GEMINI_ONLY) { leftWaiting++; done++; continue; } // waits for Gemini
             if (isOfflineNow() && !phoneModelReadyOffline()) { leftWaiting++; done++; continue; } // waits until online or a saved model
             // Written out by itself (not a tap on the note): in the app, never start downloading and
             // running a model that isn't on the phone yet. A big one can freeze a
@@ -6168,7 +6329,9 @@
           await refreshMemoriesFromDb();
           const extras = [];
           if (empty) extras.push(`${empty} had no speech`);
-          if (leftWaiting) extras.push(`${leftWaiting} still ${leftWaiting === 1 ? 'waits' : 'wait'}${geminiFailNote ? ` (${geminiFailNote})` : ''}; the model on this phone isn't downloaded, so tap Write it out on the note or Download for offline use in Settings`);
+          if (leftWaiting) extras.push(GEMINI_ONLY
+            ? `${leftWaiting} still ${leftWaiting === 1 ? 'waits' : 'wait'} for Gemini${geminiFailNote ? ` (${geminiFailNote})` : ''}, and ${leftWaiting === 1 ? "it's" : "they're"} tried again by ${leftWaiting === 1 ? 'itself' : 'themselves'}`
+            : `${leftWaiting} still ${leftWaiting === 1 ? 'waits' : 'wait'}${geminiFailNote ? ` (${geminiFailNote})` : ''}; the model on this phone isn't downloaded, so tap Write it out on the note or Download for offline use in Settings`);
           if (timedOut) extras.push(keptOld === timedOut
             ? `${timedOut} took too long, so ${timedOut === 1 ? 'it keeps its' : 'they keep their'} old text`
             : `${timedOut} took too long and stayed queued; try Whisper tiny for ${timedOut === 1 ? 'it' : 'them'}`);
@@ -6516,6 +6679,7 @@
       const CAPTURE_MODE_KEY = 'echovault_capture_mode';
       // Who writes out the next note, shown under the record button.
       function captureIdleText() {
+        if (GEMINI_ONLY) return geminiKey() ? `Tap to record · Gemini writes it out${isOfflineNow() ? ' once you\u2019re online' : ''}` : 'Add your Gemini key to start recording';
         if (state.captureMode !== 'queued') return "Tap to record · Fast · phone's live text";
         return `Tap to record · Accurate · ${geminiFirst() ? 'Gemini' : phoneSpeechWanted() ? "phone's speech" : phoneModelReadyOffline() ? "phone's model" : 'waits for Gemini'}`;
       }
@@ -6540,14 +6704,16 @@
         lsSet(CAPTURE_MODE_KEY, state.captureMode);
         syncCaptureModeToggle();
       }));
-      if (lsGet(CAPTURE_MODE_KEY) === 'queued') state.captureMode = 'queued';
+      if (GEMINI_ONLY || lsGet(CAPTURE_MODE_KEY) === 'queued') state.captureMode = 'queued';
       syncCaptureModeToggle();
+      // No key yet: ask for one first, since nothing else writes notes out.
+      if (GEMINI_ONLY && !geminiKey() && !IN_BACKGROUND) setTimeout(() => { if (!geminiKey() && !document.getElementById('geminiSettings') && !document.getElementById('keySetup')) openKeySetup(); }, 800);
 
       // Settings > Writes out recordings, and whether the phone has Malay for its own speech (v0.39).
       (function setUpPhoneSpeech() {
         const N = window.EchoVaultNative;
         const box = document.getElementById('phoneSpeechBox');
-        if (!box || !N || !N.phoneSpeechInfo) return;
+        if (GEMINI_ONLY || !box || !N || !N.phoneSpeechInfo) return;
         box.classList.remove('hidden');
         const sel = document.getElementById('writerSelect');
         const mix = document.getElementById('speechMixBox');
