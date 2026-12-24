@@ -5760,7 +5760,7 @@
           s2steps: ['Tap Open Google AI Studio.', 'Sign in with your Google account and agree to the terms if asked.', 'Tap Create API key, then Copy.', 'Come back to EchoVault.'],
           open: 'Open Google AI Studio', copied: "I've copied the key",
           s3: 'Paste your key here.', paste: 'Paste', check: 'Check and save', checking: 'Checking the key…',
-          notKey: "That doesn't look like a Gemini key. It starts with AIza. Copy it again from AI Studio.",
+          notKey: "That doesn't look like a key: it has spaces or is a web link. Copy the key itself from AI Studio.",
           empty: 'Nothing to paste yet. Copy the key in AI Studio first, or press and hold the box to paste.',
           ok: "All set. Tap the record button and say your first note.", done: 'Start recording',
           limit: "The key is saved. Google's free limit is used up for now, so notes wait and are written out once it resets.",
@@ -5777,7 +5777,7 @@
           s2steps: ['Tekan Buka Google AI Studio.', 'Log masuk dengan akaun Google dan setuju dengan terma jika diminta.', 'Tekan Create API key, kemudian Copy.', 'Kembali ke EchoVault.'],
           open: 'Buka Google AI Studio', copied: 'Saya sudah salin kunci',
           s3: 'Tampal kunci anda di sini.', paste: 'Tampal', check: 'Semak dan simpan', checking: 'Menyemak kunci…',
-          notKey: 'Itu bukan kunci Gemini. Ia bermula dengan AIza. Salin semula dari AI Studio.',
+          notKey: 'Itu bukan kunci: ada ruang kosong atau ia pautan web. Salin kunci itu sendiri dari AI Studio.',
           empty: 'Tiada apa untuk ditampal. Salin kunci di AI Studio dahulu, atau tekan lama pada kotak untuk tampal.',
           ok: 'Siap. Tekan butang rakam dan sebut nota pertama anda.', done: 'Mula merakam',
           limit: 'Kunci disimpan. Had percuma Google sudah habis buat masa ini, jadi nota menunggu dan ditulis bila had kembali.',
@@ -5830,7 +5830,7 @@
           else if (step === 1) body = `<p class="text-sm text-ev-text">${T.noAcc}</p>${btn('makeacc', T.makeAcc, true)}${btn('made', T.made)}`;
           else if (step === 2) body = `<p class="text-sm text-ev-text">${T.s2}</p><ol class="text-sm text-ev-text list-decimal pl-5 space-y-1">${T.s2steps.map((x) => `<li>${x}</li>`).join('')}</ol>${btn('open', T.open, true)}${btn('copied', T.copied)}<p class="text-[11px] text-ev-muted">${T.privacy}</p>`;
           else if (step === 3) body = `<p class="text-sm text-ev-text">${T.s3}</p>
-            <div class="flex gap-2"><input data-f="key" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="${escapeHtml(keyVal)}" placeholder="AIza…" class="flex-1 min-w-0 px-3 py-2 rounded-lg bg-ev-bg border border-ev-border text-ev-text text-sm font-mono">
+            <div class="flex gap-2"><input data-f="key" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="${escapeHtml(keyVal)}" placeholder="${lang === 'ms' ? 'Kunci anda' : 'Your key'}" class="flex-1 min-w-0 px-3 py-2 rounded-lg bg-ev-bg border border-ev-border text-ev-text text-sm font-mono">
             <button type="button" data-act="paste" class="px-3 py-2 rounded-lg text-sm font-medium bg-ev-bg text-ev-text border border-ev-border">${T.paste}</button></div>
             ${btn('check', T.check, true)}`;
           else body = `<p class="text-base text-ev-text">${T.ok}</p>${btn('done', T.done, true)}`;
@@ -5844,7 +5844,10 @@
           </div>`;
         };
         const close = () => { wrap.remove(); syncGeminiButton(); if (!state.isRecording) el.captureStatusText.textContent = captureIdleText(); };
-        const looksLikeKey = (k) => /^AIza[0-9A-Za-z_-]{30,}$/.test(k);
+        // Google's keys have begun with AIza so far, but that isn't promised: any one-word text is
+        // sent to Google to check. Only plainly wrong text (spaces inside, a web link) is refused.
+        const cleanKey = (t) => String(t || '').trim().replace(/^["'`\u201c\u201d\u2018\u2019]+|["'`\u201c\u201d\u2018\u2019]+$/g, '').trim();
+        const looksLikeKey = (k) => k.length >= 10 && !/\s/.test(k) && !/^https?:|\/\//i.test(k);
         wrap.addEventListener('input', (e) => { if (e.target.matches('[data-f="key"]')) keyVal = e.target.value.trim(); });
         wrap.addEventListener('click', async (e) => {
           const a = e.target.closest('[data-act]');
@@ -5864,14 +5867,14 @@
             let t = '';
             try { if (window.EchoVaultNative && window.EchoVaultNative.readClipboard) t = String(window.EchoVaultNative.readClipboard() || ''); } catch (_) {}
             if (!t) { try { t = await navigator.clipboard.readText(); } catch (_) {} }
-            t = (t || '').trim();
+            t = cleanKey(t);
             if (!t) return draw(T.empty, 'bad');
             keyVal = t;
             return draw(looksLikeKey(t) ? '' : T.notKey, looksLikeKey(t) ? 'muted' : 'bad');
           }
           if (act === 'check') {
             const f = wrap.querySelector('[data-f="key"]');
-            keyVal = ((f && f.value) || keyVal).trim();
+            keyVal = cleanKey((f && f.value) || keyVal);
             if (!looksLikeKey(keyVal)) return draw(keyVal ? T.notKey : T.empty, 'bad');
             draw(T.checking);
             const r = await checkGeminiKey(keyVal);
@@ -5883,7 +5886,7 @@
               scheduleAutoTranscribe(500); // notes recorded before the key was saved
               return;
             }
-            return draw(r.why === 'bad' ? T.bad : r.why === 'net' ? T.net : `${T.other}: ${escapeHtml((r.msg || '').slice(0, 120))}`, 'bad');
+            return draw(r.why === 'bad' ? `${T.bad}${r.msg ? ` (Google: ${escapeHtml(r.msg.slice(0, 120))})` : ''}` : r.why === 'net' ? T.net : `${T.other}: ${escapeHtml((r.msg || '').slice(0, 120))}`, 'bad');
           }
         });
         draw();

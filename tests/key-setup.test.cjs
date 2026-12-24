@@ -8,7 +8,7 @@ const html = fs.readFileSync(process.argv[2] || 'index.html', 'utf8')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
 const check = (name, ok, got) => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : ` -> ${JSON.stringify(got)}`}`); };
-const KEY = 'AIza' + 'x'.repeat(35);
+const KEY = 'GKey' + 'x'.repeat(35); // any one-word key goes to Google; AIza isn't required
 let clip = '';
 let geminiCalls = 0;
 (async () => {
@@ -38,10 +38,12 @@ let geminiCalls = 0;
   await tap('yes');
   check('step 2 has the AI Studio button', !!box().querySelector('[data-act="open"]'), null);
   await tap('copied');
-  clip = 'hello';
+  clip = 'https://aistudio.google.com/apikey';
   await tap('paste');
-  check('a clipboard that is not a key is refused', /AIza/.test(box().querySelector('[data-f="status"]').textContent), box().querySelector('[data-f="status"]').textContent);
-  clip = KEY;
+  check('a web link is refused', /link|pautan/.test(box().querySelector('[data-f="status"]').textContent), box().querySelector('[data-f="status"]').textContent);
+  clip = '  "' + KEY + '"\n';
+  await tap('paste');
+  check('a key with quotes and spaces around it is cleaned', box().querySelector('[data-f="key"]').value === KEY, box().querySelector('[data-f="key"]').value);
   await tap('paste');
   await tap('check');
   await sleep(300);
