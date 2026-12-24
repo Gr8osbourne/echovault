@@ -1003,6 +1003,62 @@
         'zohor', 'asar', 'maghrib', 'isyak'
       ]);
 
+      // Words that never make a good #topic, though they can be part of a place or a plan:
+      // speech filler and small words that the phone's live text and speech recognition keep
+      // ("alright so malam ni kita boleh hal per meetinglah dengan the whole team i mean ...").
+      const TAG_FILLER = new Set([
+        'alright', 'right', 'okey', 'okay', 'yeah', 'yes', 'yep', 'yup', 'nope', 'hmm', 'erm', 'umm', 'uhh',
+        'also', 'actually', 'basically', 'really', 'very', 'mean', 'means', 'meant', 'whole', 'thing', 'things',
+        'stuff', 'something', 'anything', 'everything', 'nothing', 'maybe', 'still', 'already', 'other',
+        'another', 'any', 'all', 'more', 'most', 'much', 'many', 'only', 'even', 'well', 'one', 'two',
+        'three', 'kind', 'sort', 'lot', 'lots', 'back', 'over', 'after', 'before', 'which', 'while', 'because',
+        'though', 'than', 'too', 'sure', 'think', 'know', 'guess', 'said', 'says', 'told', 'per', 'via',
+        'etc', 'yet', 'ever', 'every', 'each', 'both', 'same', 'such', 'own', 'off', 'down', 'again',
+        'once', 'please', 'thanks', 'thank', 'guys', 'gonna', 'wanna', 'gotta', 'let\u2019s', 'lets',
+        'hal', 'apa', 'siapa', 'bila', 'mana', 'kenapa', 'mengapa', 'bagaimana', 'sangat', 'sekali',
+        'betul', 'memang', 'mungkin', 'kalau', 'jika', 'tapi', 'tetapi', 'jadi', 'bagi', 'kepada',
+        'oleh', 'dalam', 'luar', 'atas', 'bawah', 'antara', 'setiap', 'banyak', 'satu', 'dua', 'tiga',
+        'mari', 'pula', 'pulak', 'ialah', 'adalah', 'iaitu', 'seperti', 'bersama', 'sama', 'baru', 'masih',
+        'lain', 'saja', 'sahaja', 'jer', 'punya', 'dorang', 'diorang', 'korang', 'kamu', 'anda', 'beliau',
+        'haah', 'aah', 'oke', 'eh', 'ah', 'oh', 'cakap', 'kata', 'rasa', 'tahu', 'tau', 'mahu', 'mau',
+        'agak', 'terus', 'dulu', 'dahulu', 'sekarang', 'kejap', 'sekejap', 'lama', 'bukan', 'begitu',
+        'begini', 'camtu', 'camni', 'situ', 'sini', 'sana', 'tadi', 'tu', 'ni'
+      ]);
+      // Malay particles stuck on a word: "meetinglah" -> "meeting", "bolehkah" -> "boleh".
+      function stripParticle(w) {
+        const m = /^(.{3,}?)(lah|kah|tah)$/.exec(w);
+        return m ? m[1] : w;
+      }
+      // People already named in other notes ("Aina"), found again in lowercase live text, where
+      // only a capital letter after "with" or "dengan" used to mark a person. Filled by
+      // refreshMemoriesFromDb.
+      let KNOWN_PEOPLE = new Map(); // lowercase -> as written
+      function rememberPeople(memories) {
+        const next = new Map();
+        for (const m of memories || []) {
+          for (const c of ((m.entities || {}).contacts || [])) {
+            const k = String(c).toLowerCase().trim();
+            if (/^[a-z][a-z' -]{2,30}$/.test(k) && !STOPWORDS.has(k) && !TAG_FILLER.has(k)) next.set(k, String(c).trim());
+          }
+        }
+        KNOWN_PEOPLE = next;
+      }
+      // Levenshtein distance, cut short above 2 (enough to spot "nina" said for "aina").
+      function nearWord(a, b) {
+        if (Math.abs(a.length - b.length) > 1) return false;
+        const prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+        for (let i = 1; i <= a.length; i++) {
+          let diag = prev[0];
+          prev[0] = i;
+          for (let j = 1; j <= b.length; j++) {
+            const keep = prev[j];
+            prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+            diag = keep;
+          }
+        }
+        return prev[b.length] <= 1;
+      }
+
       const MALAY_DAY_RE = 'isnin|selasa|rabu|khamis|jumaat|sabtu|ahad';
       const MALAY_DAY_TO_EN = {
         isnin: 'monday', selasa: 'tuesday', rabu: 'wednesday', khamis: 'thursday',
@@ -1208,7 +1264,13 @@
         const cleanPlaces = dedupeClean(places).filter((p, i, all) => !countryOnlyPlace(p) &&
           !all.some((o, j) => j !== i && o.length > p.length && o.toLowerCase().split(/\s+/).join(' ').includes(p.toLowerCase())));
         const cleanTimes = dedupeClean(times);
-        const cleanContacts = dedupeClean(contacts);
+        // A person named in another note, said here in lowercase ("dengan aina").
+        const lowerRaw = raw.toLowerCase();
+        for (const [k, name] of KNOWN_PEOPLE) {
+          if (new RegExp(`(^|[^\\p{L}])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^\\p{L}])`, 'u').test(lowerRaw)) contacts.push(name);
+        }
+        const cleanContacts = dedupeClean(contacts).filter((c, i, all) =>
+          !all.some((o, j) => j < i && o.toLowerCase() === c.toLowerCase()));
 
         // 4) KEYWORDS extraction (topics)
         const entityWords = new Set(
@@ -1218,10 +1280,17 @@
             .split(/[^a-z0-9]+/)
             .filter(Boolean)
         );
-        const tokens = raw
-          .toLowerCase()
-          .split(/[^a-z0-9]+/)
-          .filter((w) => w.length >= 3 && !STOPWORDS.has(w) && !entityWords.has(w) && !/^\d+$/.test(w));
+        const people = cleanContacts.map((c) => c.toLowerCase()).filter((c) => !/\s/.test(c));
+        const words = raw.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(stripParticle);
+        // "aina ina nina": a word said again a little differently, next to itself, is the speech
+        // recognition stumbling (often over a name), not a topic.
+        const alike = (x, y) => x && y && x !== y && x.length >= 3 && y.length >= 3 && x + 's' !== y && y + 's' !== x && (x.endsWith(y) || y.endsWith(x) || nearWord(x, y));
+        const stumbles = new Set(words.filter((x, i) => alike(x, words[i - 1]) || alike(x, words[i + 1])));
+        const tokens = words
+          .filter((w) => !stumbles.has(w))
+          .filter((w) => w.length >= 3 && !STOPWORDS.has(w) && !TAG_FILLER.has(w) && !entityWords.has(w) && !/^\d+$/.test(w)
+            // "aina ina nina": the speech recognition stumbling over a name isn't a topic.
+            && !people.some((c) => c.endsWith(w) || nearWord(w, c)));
 
         const keywords = dedupeClean(tokens).slice(0, 6);
 
@@ -2763,6 +2832,7 @@
 
       async function refreshMemoriesFromDb() {
         state.memories = await dbApi.getAll();
+        rememberPeople(state.memories);
         rebuildWidgetNotes(state.memories);
         const total = state.memories.length;
         el.memoryCountBadge.textContent = `${total} ${total === 1 ? 'memory' : 'memories'}`;
@@ -7212,7 +7282,7 @@
       // When the place and time reading improves, read existing notes again once, so a note like
       // "meeting in Mid Valley at 3 p.m." gets its place, and (in the Android app) its reminder.
       // A place or time typed in Verify / Edit stays: only the extracted ones are refreshed.
-      const ENTITY_VERSION = 6; // 6: calendar dates, and "before" a day is the day before;  5: a day with no time is all day, so its reminder moves;  4: a country on its own is no longer a place
+      const ENTITY_VERSION = 7; // 7: no filler words as #topics, particles cut (meetinglah), known people in lowercase text; 6: calendar dates, and "before" a day is the day before;  5: a day with no time is all day, so its reminder moves;  4: a country on its own is no longer a place
       // Reads places, times and topics again with the current rules, keeping a place or time that
       // was typed in by hand (one the new reading doesn't already cover).
       function rereadEntities(mem) {
