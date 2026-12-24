@@ -100,6 +100,14 @@ final class NativeBridge {
         }
     }
 
+    /** A note saved in the app with no internet: written out by WriteOutJob once there is, app open or not. */
+    @JavascriptInterface
+    public boolean scheduleWriteOut() {
+        Context app = context.getApplicationContext();
+        WriteOutJob.reset(app);
+        return WriteOutJob.schedule(app);
+    }
+
     /** A widget note was written out while EchoVault wasn't on the screen: its notification says what came of it. */
     @JavascriptInterface
     public void noteWritten(String text, String outcome) {

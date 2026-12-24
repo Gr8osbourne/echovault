@@ -3380,6 +3380,7 @@
         else if (hasAction) openActionToast(memory);
         else showSavedNotice(memory);
         if (tier === 'queued' && memory.audioBlob) scheduleAutoTranscribe(300, memory.id);
+        if (tier === 'queued' && memory.audioBlob) askWriteOutLater();
 
         // 3. Defer graph linking asynchronously so UI stays instant
         setTimeout(async () => {
@@ -5385,6 +5386,16 @@
       function phoneSpeechWanted() { return phoneSpeechAvailable() && writerSetting() !== 'phone-model' && !phoneSpeechRefused && phoneSpeechLangReady !== false; }
       function geminiFirst() { return geminiUsable() && writerSetting() !== 'phone-speech'; }
       function speechMixOn() { return lsGet(SPEECH_MIX_KEY) !== 'off'; }
+      // A note saved as audio with no signal (Fast offline, or Accurate): ask Android to write it
+      // out once there's internet, even with EchoVault closed, the same job the Record icon uses
+      // (WriteOutJob -> BackgroundWork -> __evWork), so its reminder is set without opening the app.
+      // Only when something can write it out there: a Gemini key (or the phone's own speech).
+      function askWriteOutLater() {
+        const N = window.EchoVaultNative;
+        if (!N || !N.scheduleWriteOut || IN_BACKGROUND || !isOfflineNow()) return;
+        if (!(geminiKey() && geminiOn()) && !phoneSpeechWanted()) return;
+        try { N.scheduleWriteOut(); } catch (_) {}
+      }
       // The phone's own spelling of the language when its list has one ("ms-MY", "ms"), else ours.
       let phoneSpeechTags = {};
       function phoneSpeechLang() {
