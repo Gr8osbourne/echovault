@@ -486,7 +486,7 @@
           <button id="modeAccurateBtn" type="button" role="radio" data-mode="queued" class="mode-btn px-3 py-2 rounded-full text-sm font-medium transition">🎯 Accurate</button>
         </div>
         <p id="modeHelp" class="text-xs text-ev-muted"></p>
-        <p class="text-xs text-ev-muted pt-1">Gemini writes out notes when you're online. The model on this phone does it offline, or if Gemini fails. Notes waiting to be written out are done by themselves as soon as they can be.</p>
+        <p class="text-xs text-ev-muted pt-1">Gemini writes out notes when you're online and a key is saved. With no key, the phone's own speech recognition does it (Android 13 or newer), and the model on this phone is the backup. Notes waiting to be written out are done by themselves as soon as they can be.</p>
         <button
           id="geminiBtn"
           type="button"
@@ -497,6 +497,17 @@
           <span id="geminiBtnLabel">Gemini: off</span>
         </button>
         <p id="geminiModeNote" class="hidden text-xs text-ev-amber"></p>
+        <div id="phoneSpeechBox" class="hidden space-y-1.5 rounded-lg border border-ev-border px-3 py-2">
+          <label class="block text-xs text-ev-muted" for="writerSelect">Writes out recordings</label>
+          <select id="writerSelect" aria-label="Who writes out recordings" class="w-full px-3 py-2 rounded-lg text-sm font-medium bg-ev-surface hover:bg-ev-surfaceHover border border-ev-border text-ev-muted hover:text-ev-text focus:outline-none focus:border-ev-amber/60 transition">
+            <option value="auto">Gemini if a key is saved, else the phone's speech</option>
+            <option value="phone-speech">Phone's speech recognition (no key)</option>
+            <option value="phone-model">Gemini, else the model on this phone</option>
+          </select>
+          <label class="flex items-center gap-2 text-xs text-ev-muted"><input id="speechMixBox" type="checkbox" class="accent-ev-cyan"> <span id="speechMixLabel">Follow Malay and English in one note (phone's speech)</span></label>
+          <p id="phoneSpeechStatus" class="text-xs text-ev-muted"></p>
+          <button id="phoneSpeechDownloadBtn" type="button" class="hidden w-full px-3 py-2 rounded-full text-sm font-medium border bg-ev-surface hover:bg-ev-surfaceHover border-ev-border text-ev-text transition">Get Malay for offline speech</button>
+        </div>
         <label class="block text-xs text-ev-muted pt-1">Model on this phone</label>
         <select
           id="whisperModelSelect"
@@ -5321,6 +5332,90 @@
       function geminiOn() { return lsGet(GEMINI_ON_KEY) !== 'off'; }
       function geminiUsable() { return !!geminiKey() && geminiOn() && !isOfflineNow(); }
 
+      /* ----- The phone's own speech recognition for recorded notes (Android app, v0.39) -----
+       * Android 13+ with an on-device recognizer writes out a recording with no key and no download
+       * (PhoneSpeech.java: the recording is decoded to 16 kHz PCM and fed to SpeechRecognizer).
+       * Settings > "Writes out recordings" (echovault_writer):
+       *  'auto'         Gemini when it can (key, on, online), else the phone's speech, else the phone's model
+       *  'phone-speech' the phone's speech first, Gemini skipped (to compare it), the phone's model if it fails
+       *  'phone-model'  as before v0.39: Gemini when it can, else the phone's model
+       * echovault_speech_mix: ask Android 14+ to follow Malay and English inside one note (live text too). */
+      const WRITER_KEY = 'echovault_writer';
+      const SPEECH_MIX_KEY = 'echovault_speech_mix';
+      function writerSetting() {
+        const v = lsGet(WRITER_KEY);
+        return v === 'phone-speech' || v === 'phone-model' ? v : 'auto';
+      }
+      let phoneSpeechInfoCache = null;
+      function phoneSpeechInfo() {
+        if (phoneSpeechInfoCache) return phoneSpeechInfoCache;
+        const N = window.EchoVaultNative;
+        try { phoneSpeechInfoCache = N && N.phoneSpeechInfo ? JSON.parse(N.phoneSpeechInfo() || '{}') : {}; } catch (_) { phoneSpeechInfoCache = {}; }
+        return phoneSpeechInfoCache;
+      }
+      function phoneSpeechAvailable() { return !!phoneSpeechInfo().available; }
+      function phoneSpeechWanted() { return phoneSpeechAvailable() && writerSetting() !== 'phone-model'; }
+      function geminiFirst() { return geminiUsable() && writerSetting() !== 'phone-speech'; }
+      function speechMixOn() { return lsGet(SPEECH_MIX_KEY) !== 'off'; }
+      function phoneSpeechLang() { return /^ms/i.test(state.speechLang || '') ? 'ms-MY' : 'en-US'; }
+      const PHONE_SPEECH_ERRORS = {
+        'no-speech': 'the phone heard no words',
+        'language-not-supported': "the phone's speech recognition doesn't have this language on the phone yet (Settings: Get Malay for offline)",
+        unavailable: "this phone has no on-device speech recognition (needs Android 13 or newer)",
+        decode: "the phone couldn't read this recording",
+        busy: "the phone's speech recognition was busy",
+        timeout: "the phone's speech recognition gave no answer"
+      };
+      const phoneSpeechWaits = new Map();
+      let phoneSpeechNextId = 1;
+      window.__evPhoneSpeechReply = (id, json) => {
+        const done = phoneSpeechWaits.get(id);
+        if (!done) return;
+        phoneSpeechWaits.delete(id);
+        let r = {};
+        try { r = JSON.parse(json || '{}'); } catch (_) {}
+        done(r);
+      };
+      function phoneSpeechCall(start) {
+        return new Promise((resolve) => {
+          const id = phoneSpeechNextId++;
+          phoneSpeechWaits.set(id, resolve);
+          try { start(id); } catch (err) { phoneSpeechWaits.delete(id); resolve({ ok: false, error: 'unavailable' }); }
+        });
+      }
+      function blobToBase64(blob) {
+        return new Promise((resolve, reject) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(String(fr.result || '').split(',')[1] || '');
+          fr.onerror = () => reject(fr.error);
+          fr.readAsDataURL(blob);
+        });
+      }
+      async function phoneSpeechTranscribe(mem) {
+        const N = window.EchoVaultNative;
+        const b64 = await blobToBase64(mem.audioBlob);
+        const lang = phoneSpeechLang();
+        const r = await phoneSpeechCall((id) => N.phoneSpeechFile(id, b64, lang, speechMixOn()));
+        if (!r.ok) {
+          const err = new Error(PHONE_SPEECH_ERRORS[r.error] || `the phone's speech recognition stopped (${r.error || 'unknown'})`);
+          err.code = r.error || 'unknown';
+          err.stopBatch = r.error === 'language-not-supported' || r.error === 'unavailable';
+          throw err;
+        }
+        return r;
+      }
+      async function applyPhoneSpeechTranscript(mem, r) {
+        if (mem.transcriptionTier !== 'queued' && mem.transcript && !mem.draftTranscript) {
+          mem.draftTranscript = mem.transcript;
+        }
+        mem.transcript = r.text;
+        mem.transcriptionTier = 'upgraded';
+        mem.transcribedBy = `phone speech ${(r.lang || '').slice(0, 2) || 'ms'}${r.mixed ? '+' + (/^en/.test(r.lang || '') ? 'ms' : 'en') : ''}`;
+        delete mem.noSpeech;
+        mem.entities = extractEntities(r.text);
+        await saveWrittenNote(mem, { announce: true, fresh: true });
+      }
+
       function geminiAudioMime(mem) {
         const t = String((mem.audioBlob && mem.audioBlob.type) || mem.audioMimeType || '').toLowerCase();
         if (/mp4|m4a|aac/.test(t)) return 'audio/m4a';
@@ -5854,8 +5949,8 @@
         if (state.whisperBusy) return showNotice('Whisper is already working…');
         const withAudio = memories.filter((m) => m.audioBlob);
         if (!withAudio.length) return showNotice('No recorded audio to transcribe.');
-        if (IN_BACKGROUND && !geminiUsable()) return; // the phone's own model is too heavy for that
-        if (isOfflineNow() && !phoneModelReadyOffline()) {
+        if (IN_BACKGROUND && !geminiUsable() && !phoneSpeechWanted()) return; // the phone's own model is too heavy for that
+        if (isOfflineNow() && !phoneModelReadyOffline() && !phoneSpeechWanted()) {
           // Nothing can write these out right now: leave them waiting, with no pop-up.
           updateQueuedCountBadge();
           return showNotice(`You're offline, so ${withAudio.length === 1 ? 'this note waits' : `these ${withAudio.length} notes wait`}. Gemini writes ${withAudio.length === 1 ? 'it' : 'them'} out once you're back online. To write notes out offline, open ⚙ Settings and tap Download for offline use while online.`, 9000);
@@ -5864,6 +5959,7 @@
         state.whisperBusy = true;
         let geminiOffForBatch = false;
         let geminiFailNote = '';
+        let phoneSpeechOffForBatch = false;
         let done = 0;
         let empty = 0;
         let timedOut = 0;
@@ -5874,7 +5970,7 @@
             const mem = withAudio[i];
             // Online with a Gemini key: Gemini first. Any failure (no signal, daily limit, a note
             // too big) falls back to the phone's Whisper model for this note.
-            if (geminiUsable() && !geminiOffForBatch) {
+            if (geminiFirst() && !geminiOffForBatch) {
               setWhisperButtonLabel(`Gemini ${done + 1}/${withAudio.length}`);
               const gStart = performance.now();
               geminiStage = geminiModel();
@@ -5900,7 +5996,33 @@
                 try { await dbApi.put(mem); } catch (_) {}
               }
             }
+            // No key (or Gemini failed, or picked in Settings): the phone's own speech recognition.
+            if (phoneSpeechWanted() && !phoneSpeechOffForBatch) {
+              const pStart = performance.now();
+              const pShow = () => {
+                const secs = Math.round((performance.now() - pStart) / 1000);
+                el.upgradeQueuedLabel.textContent = `Phone speech ${done + 1}/${withAudio.length} · ${secs}s`;
+                showProgress(`Writing out with the phone's speech recognition · ${secs} s · note ${done + 1} of ${withAudio.length}${geminiFailNote ? `. Gemini didn't work: ${geminiFailNote}` : ''}`);
+              };
+              pShow();
+              const pTick = setInterval(pShow, 1000);
+              try {
+                const r = await phoneSpeechTranscribe(mem).finally(() => clearInterval(pTick));
+                await applyPhoneSpeechTranscript(mem, r);
+                console.info(`[Phone speech] note ${i + 1}/${withAudio.length}: ${((performance.now() - pStart) / 1000).toFixed(1)} s, ${r.mixed ? 'Malay + English' : r.lang}`);
+                done++;
+                updateQueuedCountBadge();
+                continue;
+              } catch (err) {
+                console.warn('[Phone speech]', err);
+                if (err.stopBatch) phoneSpeechOffForBatch = true;
+                geminiFailNote = (geminiFailNote ? geminiFailNote + '; ' : '') + String(err.message || err).slice(0, 160);
+                mem.geminiError = geminiFailNote;
+                try { await dbApi.put(mem); } catch (_) {}
+              }
+            }
             if (IN_BACKGROUND) { done++; continue; } // it waits for the next try, or for the app
+            if (isOfflineNow() && !phoneModelReadyOffline()) { done++; continue; } // waits until online or a saved model
             setWhisperButtonLabel(`Whisper ${done + 1}/${withAudio.length}`);
             showNotice(geminiFailNote
               ? `Gemini didn't work (${geminiFailNote}). Transcribing ${done + 1} of ${withAudio.length} on this phone instead…`
@@ -6008,7 +6130,7 @@
       }
       async function autoTranscribeWaiting() {
         if (state.whisperBusy || state.isRecording) return scheduleAutoTranscribe(2000);
-        const online = geminiUsable();
+        const online = geminiUsable() || phoneSpeechWanted();
         const maxTries = online ? 4 : 2;
         let waiting = state.memories
           .filter((m) => isWaitingForWhisper(m) && m.audioBlob && (m.autoTries || 0) < maxTries)
@@ -6338,7 +6460,7 @@
       // Who writes out the next note, shown under the record button.
       function captureIdleText() {
         if (state.captureMode !== 'queued') return "Tap to record · Fast · phone's live text";
-        return `Tap to record · Accurate · ${geminiUsable() ? 'Gemini' : "phone's model"}`;
+        return `Tap to record · Accurate · ${geminiFirst() ? 'Gemini' : phoneSpeechWanted() ? "phone's speech" : "phone's model"}`;
       }
       function syncCaptureModeToggle() {
         const acc = state.captureMode === 'queued';
@@ -6363,6 +6485,59 @@
       }));
       if (lsGet(CAPTURE_MODE_KEY) === 'queued') state.captureMode = 'queued';
       syncCaptureModeToggle();
+
+      // Settings > Writes out recordings, and whether the phone has Malay for its own speech (v0.39).
+      (function setUpPhoneSpeech() {
+        const N = window.EchoVaultNative;
+        const box = document.getElementById('phoneSpeechBox');
+        if (!box || !N || !N.phoneSpeechInfo) return;
+        box.classList.remove('hidden');
+        const sel = document.getElementById('writerSelect');
+        const mix = document.getElementById('speechMixBox');
+        const status = document.getElementById('phoneSpeechStatus');
+        const dl = document.getElementById('phoneSpeechDownloadBtn');
+        const info = phoneSpeechInfo();
+        sel.value = writerSetting();
+        mix.checked = speechMixOn();
+        if (!info.mix) document.getElementById('speechMixLabel').textContent = 'Follow Malay and English in one note (needs Android 14)';
+        try { N.setSpeechMix(speechMixOn()); } catch (_) {}
+        const langName = () => (phoneSpeechLang() === 'ms-MY' ? 'Malay' : 'English');
+        async function refresh() {
+          dl.classList.add('hidden');
+          if (!info.available) {
+            status.textContent = "This phone can't write out recordings with its own speech recognition (needs Android 13 or newer), so Gemini or the model on this phone does it.";
+            return;
+          }
+          const lang = phoneSpeechLang();
+          const r = await phoneSpeechCall((id) => N.phoneSpeechCheck(id, lang));
+          const has = (list) => (list || []).some((x) => String(x).toLowerCase().slice(0, 2) === lang.slice(0, 2));
+          if (has(r.installed)) status.textContent = `${langName()} is on this phone, so its speech recognition works offline too.`;
+          else if (has(r.pending)) status.textContent = `${langName()} is downloading for the phone's speech recognition.`;
+          else {
+            status.textContent = r.error != null
+              ? `The phone didn't say whether it has ${langName()} (code ${r.error}). Recordings are still tried with it.`
+              : `${langName()} isn't saved on this phone for its own speech recognition yet.`;
+            dl.textContent = `Get ${langName()} for offline speech`;
+            dl.classList.remove('hidden');
+          }
+        }
+        sel.addEventListener('change', () => {
+          lsSet(WRITER_KEY, sel.value === 'auto' ? '' : sel.value);
+          syncCaptureModeToggle();
+        });
+        mix.addEventListener('change', () => {
+          lsSet(SPEECH_MIX_KEY, mix.checked ? '' : 'off');
+          try { N.setSpeechMix(mix.checked); } catch (_) {}
+        });
+        dl.addEventListener('click', () => {
+          try { N.phoneSpeechDownload(phoneSpeechLang()); } catch (_) {}
+          status.textContent = `Asked Android to download ${langName()}. It may show its own notice.`;
+          dl.classList.add('hidden');
+          setTimeout(() => refresh().catch(() => {}), 8000);
+        });
+        if (el.speechLangSelect) el.speechLangSelect.addEventListener('change', () => setTimeout(() => refresh().catch(() => {}), 50));
+        refresh().catch(() => {});
+      })();
 
       /* ----- Import recordings (EchoVault Recorder widget, or any audio file) -----
        * Each file becomes a queued note (audio kept, no text yet), dated from the recorder's
@@ -6455,12 +6630,12 @@
         try { files = JSON.parse(window.EchoVaultNative.inboxList() || '[]'); } catch (_) {}
         const waiting = state.memories.filter((m) => isWaitingForWhisper(m) && m.audioBlob);
         if (!files.length && !waiting.length) return 'done';
-        return files.length || (geminiKey() && geminiOn() && waiting.some((m) => (m.autoTries || 0) < 4)) ? 'left' : 'app';
+        return files.length || (((geminiKey() && geminiOn()) || phoneSpeechWanted()) && waiting.some((m) => (m.autoTries || 0) < 4)) ? 'left' : 'app';
       };
       async function workInBackground() {
         try {
           while (state.whisperBusy || nativeInboxBusy) await new Promise((r) => setTimeout(r, 300));
-          if (geminiUsable()) await autoTranscribeWaiting(); // older ones, and one more try for a failed one
+          if (geminiUsable() || phoneSpeechWanted()) await autoTranscribeWaiting(); // older ones, and one more try for a failed one
         } finally {
           backgroundRound = false;
         }

@@ -44,6 +44,14 @@ final class NativeBridge {
     private SpeechRecognizer recognizer;
     private int speechId = -1;
     private boolean speechEnded = true;
+    // Live text: ask Android 14+ to follow Malay and English in one note, unless the recognizer refused it.
+    private boolean speechMix = true;
+    private boolean speechMixRefused = false;
+    private boolean speechMixedNow = false;
+    private String speechLang = "";
+
+    // Recorded notes written out by the phone's own speech recognition (PhoneSpeech)
+    private PhoneSpeech phoneSpeech;
 
     // Read aloud
     private TextToSpeech tts;
@@ -67,6 +75,7 @@ final class NativeBridge {
                 tts = null;
             }
         });
+        if (phoneSpeech != null) phoneSpeech.shutdown();
     }
 
     private void js(String code) {
@@ -107,6 +116,48 @@ final class NativeBridge {
     @JavascriptInterface
     public int netCacheMB() {
         return (int) Math.round(NetCache.totalBytes(context) / 1048576.0);
+    }
+
+    // ------------------------------------------------------------------ phone's speech recognition for recordings
+
+    private PhoneSpeech phoneSpeech() {
+        if (phoneSpeech == null) phoneSpeech = new PhoneSpeech(context);
+        return phoneSpeech;
+    }
+
+    private void phoneSpeechReply(int id, String json) {
+        js("window.__evPhoneSpeechReply && window.__evPhoneSpeechReply(" + id + "," + JSONObject.quote(json) + ")");
+    }
+
+    /** JSON: available (Android 13+ with an on-device recognizer), sdk, mix (Android 14+). */
+    @JavascriptInterface
+    public String phoneSpeechInfo() {
+        return phoneSpeech().info();
+    }
+
+    /** Which languages the phone's on-device speech has; answered through __evPhoneSpeechReply. */
+    @JavascriptInterface
+    public void phoneSpeechCheck(int id, String lang) {
+        phoneSpeech().checkSupport(lang == null || lang.isEmpty() ? "ms-MY" : lang, (json) -> phoneSpeechReply(id, json));
+    }
+
+    /** Asks Android to download a language for the phone's on-device speech. */
+    @JavascriptInterface
+    public void phoneSpeechDownload(String lang) {
+        phoneSpeech().download(lang == null || lang.isEmpty() ? "ms-MY" : lang);
+    }
+
+    /** Writes out one recording (base64 audio); answered through __evPhoneSpeechReply. */
+    @JavascriptInterface
+    public void phoneSpeechFile(int id, String base64, String lang, boolean mix) {
+        phoneSpeech().transcribe(base64 == null ? "" : base64, lang == null || lang.isEmpty() ? "ms-MY" : lang, mix,
+                (json) -> phoneSpeechReply(id, json));
+    }
+
+    /** Live text: follow Malay and English in one note (Android 14+). On by default. */
+    @JavascriptInterface
+    public void setSpeechMix(boolean on) {
+        main.post(() -> speechMix = on);
     }
 
     // ------------------------------------------------------------------ speech
@@ -167,6 +218,7 @@ final class NativeBridge {
         }
         speechId = id;
         speechEnded = false;
+        speechLang = lang == null ? "" : lang;
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
@@ -178,6 +230,8 @@ final class NativeBridge {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang);
         }
+        speechMixedNow = speechMix && !speechMixRefused && android.os.Build.VERSION.SDK_INT >= 34;
+        if (speechMixedNow) PhoneSpeech.addMix(intent);
         try {
             recognizer.startListening(intent);
         } catch (RuntimeException e) {
@@ -217,6 +271,18 @@ final class NativeBridge {
         @Override
         public void onError(int error) {
             if (speechEnded) return;
+            if ((error == 12 || error == 13) && speechMixedNow) {
+                // This recognizer won't switch between Malay and English: listen again with one language.
+                speechMixRefused = true;
+                int id = speechId;
+                String lang = speechLang;
+                main.post(() -> {
+                    if (id != speechId || speechEnded) return;
+                    speechEnded = true; // the same take goes on: don't end it for the page
+                    startListening(id, lang);
+                });
+                return;
+            }
             String code;
             switch (error) {
                 case SpeechRecognizer.ERROR_NO_MATCH:
